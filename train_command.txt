@@ -1,0 +1,18 @@
+# 当前数据集：双臂 SO101，头部/左腕/右腕三路相机，12 维状态与动作。
+# 数据已解压，基座权重已下载，HF 已登录。
+cd /opt/NeMo/TrainPi0.5
+source venv/bin/activate
+
+# 正式训练：RTC 开启，max_delay=15，action chunk=40。
+# save-freq=0 关闭周期保存，训练结束仍保存最终检查点。
+python -m scripts.pipeline train \
+  --dataset datasets/recording_dual_so101_3_task \
+  --weights models/pi05_base \
+  --output outputs/pi05_dual_so101_3_task \
+  --steps 20000 \
+  --batch-size 16 \
+  --workers 4 \
+  --log-freq 100 \
+  --save-freq 10000 \
+  --chunk-size 40 \
+  --rtc-max-delay 15
