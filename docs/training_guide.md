@@ -116,19 +116,20 @@ python -m scripts.pipeline train --steps 30000 --batch-size 8 --workers 4 --outp
 python -m scripts.pipeline train \
   --dataset datasets/Lerobot_1028_12_dim \
   --weights models/pi05_base \
-  --output outputs/pi05_vial_1104 \
+  --output outputs/pi05_vial_rtc_1104 \
   --source-stats datasets/Lerobot_1028_12_dim_old/meta/stats.json \
   --steps 20000 \
+  --rtc-max-delay 15 \
   --batch-size 32 \
-  --chunk-size 25 \
+  --chunk-size 40 \
   --workers 8 \
   --log-freq 100 \
-  --save-freq 10000
+  --save-freq 2000
 ```
 
 `--source-stats` 可省略，此时脚本会自动查找上面所示的转换备份。需要训练整个视觉语言模型时，在命令末尾添加 `--full-finetune`；只想打印命令并做前置检查时添加 `--dry-run`。`--lerobot` 和 `--repo-id` 仅供转换使用，不会改变 `train` 的命令。其他 LeRobot 训练参数可以追加在末尾，但须以实际安装版本的 `lerobot-train --help` 为准。
 
-一次训练更新中，LeRobot 从 episode 中采样帧和未来动作窗口，解码两路视频，准备任务文本，归一化状态与动作；然后计算 flow matching loss、反向传播、更新优化器与学习率计划。动作窗口越过 episode 末尾时，LeRobot 会重复该 episode 最后一帧动作来补齐，不会接到下一条 episode。终端日志中的 `loss` 是**归一化空间的流匹配损失**，并非实际关节单位下的跟踪 MSE。π₀.₅ 虽在前向结果中提供 `loss_per_dim` 列表，但当前 LeRobot 日志聚合器只记录数值标量，不会把该列表逐维写入终端。当前脚本每 20 步打印日志、每 1,000 步保存检查点。训练代码见 [LeRobot v0.6.1 训练入口](https://github.com/huggingface/lerobot/blob/v0.6.1/src/lerobot/scripts/lerobot_train.py)。
+一次训练更新中，LeRobot 从 episode 中采样帧和未来动作窗口，解码两路视频，准备任务文本，归一化状态与动作；然后计算 flow matching loss、反向传播、更新优化器与学习率计划。动作窗口越过 episode 末尾时，LeRobot 会重复该 episode 最后一帧动作来补齐，不会接到下一条 episode。终端日志中的 `loss` 是**归一化空间的流匹配损失**，并非实际关节单位下的跟踪 MSE。π₀.₅ 虽在前向结果中提供 `loss_per_dim` 列表，但当前 LeRobot 日志聚合器只记录数值标量，不会把该列表逐维写入终端。当前脚本每 20 步打印日志、每 2,000 步保存检查点。新检查点写完并更新 `checkpoints/last` 后，会删除同一训练目录下更早的检查点。训练代码见 [LeRobot v0.6.1 训练入口](https://github.com/huggingface/lerobot/blob/v0.6.1/src/lerobot/scripts/lerobot_train.py)。
 
 本仓库的 `pipeline train` 会把终端输出实时保存到 `--output` 同级的 `<输出目录名>_train_logs/train_<时间>.log`，并将每次打印的窗口平均 `loss`、梯度范数和学习率写入同级的 `loss_<时间>.csv`。训练成功后这两个文件移到 `--output/logs/`；失败时留在暂存目录。这样 LeRobot 启动前不会因为日志目录而发现已存在的输出目录。每次启动都会生成新文件；CSV 中的 loss 精度与 LeRobot 终端打印值相同，且不是每一步的原始 loss。当前脚本仍关闭 W&B。直接调用续训入口不会经过这个日志记录入口，需自行保存终端输出或启用 W&B。
 
@@ -146,7 +147,7 @@ python -m scripts.pipeline train \
 | 默认微调范围 | `freeze_vision_encoder=true`、`train_expert_only=true` | 默认训练 action expert；`--full-finetune` 会把两项设为 `false` |
 | 动作预测 | `chunk_size=50`、`n_action_steps=10`、`empty_cameras=0` | `--chunk-size` 可调整预测长度；执行步数最多为 10 |
 | 训练规模 | 30,000 steps、batch 8、workers 4 | 可用 `--steps`、`--batch-size`、`--workers` 调整 |
-| 记录与保存 | `save_freq=1000`、`log_freq=20`、seed 1000 | 每 1,000 步保存、每 20 步记录 |
+| 记录与保存 | `save_freq=2000`、`log_freq=20`、seed 1000 | 每 2,000 步保存并只保留最新检查点、每 20 步记录 |
 | 在线服务 | `policy.push_to_hub=false`；W&B 使用 LeRobot 默认的关闭状态 | 默认不上传策略、不启用 W&B |
 
 可用 `--dry-run` 打印将执行的命令；但它仍会做数据和权重的前置检查。`--full-finetune` 会提高显存需求，建议从较小 batch 开始。训练命令末尾还可追加未封装的 LeRobot 参数；若参数与脚本默认项重复，应检查最终打印的命令及 LeRobot 的解析结果。
@@ -162,11 +163,11 @@ python -m scripts.pipeline train \
 
 ## 续训与常用检查
 
-已有 LeRobot 训练配置时，可按 README 中的方式用 LeRobot 自带入口续训：
+已有 LeRobot 训练配置时，可按 README 中的方式用保留最新检查点的入口续训：
 
 ```bash
 find outputs/pi05_vial -name train_config.json
-lerobot-train --config_path=/实际路径/train_config.json --resume=true
+python -m scripts.train_latest --config_path=/实际路径/train_config.json --resume=true --save_freq=2000
 ```
 
 `pipeline.py` 本身没有 `resume` 动作。自定义路径和参数可先查看帮助并做 dry run：

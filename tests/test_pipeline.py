@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.pipeline import (
@@ -13,6 +14,7 @@ from scripts.pipeline import (
     main, make_conversion_command, repair_quantile_stats, run_training_with_metrics,
     unexpected_parquet_columns,
 )
+from scripts.train_latest import main as train_latest
 
 
 def sample_dataset(root: Path, version: str = "v2.1") -> None:
@@ -59,7 +61,36 @@ class PipelineTest(unittest.TestCase):
 
     def test_training_uses_lerobot_default_episode_padding(self):
         command = build_train_command(Path("/data/demo"), Path("/weights/pi05_base"), Path("/runs/demo"), 8, 100, 2)
-        self.assertEqual(command[0], "lerobot-train")
+        self.assertEqual(command[:3], [sys.executable, "-m", "scripts.train_latest"])
+        self.assertIn("--save_freq=2000", command)
+
+    def test_training_prunes_only_after_last_checkpoint_is_updated(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            root = Path(tmp)
+            old = root / "002000"
+            latest = root / "004000"
+            other = root / "notes"
+            for path in (old, latest, other):
+                path.mkdir()
+            last = root / "last"
+
+            def update_last(checkpoint_dir):
+                self.assertTrue(old.is_dir())
+                last.write_text(checkpoint_dir.name)
+
+            trainer = SimpleNamespace(update_last_checkpoint=update_last)
+            trainer.main = lambda: trainer.update_last_checkpoint(latest)
+            with patch.dict(sys.modules, {"lerobot.scripts": SimpleNamespace(lerobot_train=trainer)}):
+                with patch.object(trainer, "update_last_checkpoint", side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        train_latest()
+                    self.assertTrue(old.is_dir())
+                train_latest()
+
+            self.assertFalse(old.exists())
+            self.assertTrue(latest.is_dir())
+            self.assertTrue(other.is_dir())
+            self.assertEqual(last.read_text(), latest.name)
 
     def test_train_command_sets_prediction_chunk_size(self):
         command = build_train_command(Path("/data/demo"), Path("/weights/pi05_base"), Path("/runs/demo"), 8, 100, 2, chunk_size=24)
@@ -191,7 +222,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("--log_freq=5", command)
         self.assertIn("--save_freq=50", command)
         self.assertNotIn("--log_freq=20", command)
-        self.assertNotIn("--save_freq=1000", command)
+        self.assertNotIn("--save_freq=2000", command)
 
     def test_train_records_loss_and_full_console_output(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:

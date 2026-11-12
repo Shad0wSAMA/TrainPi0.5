@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = REPO_ROOT / "datasets" / "Lerobot_1028_12_dim"
 DEFAULT_LEROBOT = REPO_ROOT / "lerobot"
 DEFAULT_WEIGHTS = REPO_ROOT / "models" / "pi05_base"
+DEFAULT_SAVE_FREQ = 2000
 
 
 def _read_json(path: Path) -> dict:
@@ -326,7 +327,7 @@ def make_conversion_command(lerobot: Path, dataset: Path, repo_id: str) -> list[
 
 def build_train_command(
     dataset: Path, weights: Path, output: Path, batch_size: int, steps: int, workers: int,
-    full_finetune: bool = False, log_freq: int = 20, save_freq: int = 1000,
+    full_finetune: bool = False, log_freq: int = 20, save_freq: int = DEFAULT_SAVE_FREQ,
     chunk_size: int = 50, rtc_max_delay: int = 0,
 ) -> list[str]:
     if min(batch_size, steps) < 1 or workers < 0:
@@ -338,7 +339,7 @@ def build_train_command(
     if rtc_max_delay < 0 or rtc_max_delay >= chunk_size:
         raise ValueError("rtc max delay must be nonnegative and smaller than chunk-size")
     command = [
-        "lerobot-train",
+        sys.executable, "-m", "scripts.train_latest",
         "--dataset.repo_id=local/pi05_vial",
         f"--dataset.root={dataset.resolve()}",
         "--dataset.video_backend=pyav",
@@ -364,7 +365,6 @@ def build_train_command(
         "--seed=1000",
     ]
     if rtc_max_delay:
-        command[0:1] = [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
         command.append(f"--policy.rtc_training_max_delay={rtc_max_delay}")
     return command
 
@@ -442,7 +442,7 @@ def main() -> None:
     parser.add_argument("--rtc-max-delay", type=int, default=0, help="Enable trained RTC with this maximum action prefix length")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--log-freq", type=int, default=20, help="Log every N training steps")
-    parser.add_argument("--save-freq", type=int, default=1000, help="Save every N steps; 0 saves only at the end")
+    parser.add_argument("--save-freq", type=int, default=DEFAULT_SAVE_FREQ, help="Save every N steps; 0 saves only at the end")
     parser.add_argument("--full-finetune", action="store_true", help="Train the VLM as well; uses more VRAM")
     parser.add_argument("--dry-run", action="store_true")
     args, extra = parser.parse_known_args()
