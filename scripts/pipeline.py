@@ -1,4 +1,4 @@
-"""Prepare a local LeRobot dataset and launch Pi0.5 fine-tuning.
+"""Prepare a local LeRobot dataset and launch Pi0.5 or SmolVLA fine-tuning.
 
 The actual dataset conversion and training are delegated to the pinned LeRobot checkout.
 """
@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = REPO_ROOT / "datasets" / "Lerobot_1028_12_dim"
 DEFAULT_LEROBOT = REPO_ROOT / "lerobot"
 DEFAULT_WEIGHTS = REPO_ROOT / "models" / "pi05_base"
+DEFAULT_SMOLVLA_WEIGHTS = REPO_ROOT / "models" / "smolvla_base"
 DEFAULT_SAVE_FREQ = 2000
 
 
@@ -369,6 +370,45 @@ def build_train_command(
     return command
 
 
+def build_smolvla_train_command(
+    dataset: Path, weights: Path, output: Path, batch_size: int, steps: int, workers: int,
+    full_finetune: bool = False, log_freq: int = 20, save_freq: int = DEFAULT_SAVE_FREQ,
+    chunk_size: int = 50,
+) -> list[str]:
+    """Build a local SmolVLA-base fine-tuning command for the project dataset."""
+    if min(batch_size, steps) < 1 or workers < 0:
+        raise ValueError("batch-size and steps must be positive; workers cannot be negative")
+    if log_freq < 1:
+        raise ValueError("log-freq must be positive")
+    if chunk_size < 1:
+        raise ValueError("chunk-size must be positive")
+    return [
+        sys.executable, "-m", "scripts.train_smolvla",
+        "--dataset.repo_id=local/smolvla_vial",
+        f"--dataset.root={dataset.resolve()}",
+        "--dataset.video_backend=pyav",
+        "--dataset.use_imagenet_stats=false",
+        "--policy.type=smolvla",
+        f"--policy.pretrained_path={weights.resolve()}",
+        "--policy.device=cuda",
+        "--policy.dtype=bfloat16",
+        f"--policy.freeze_vision_encoder={str(not full_finetune).lower()}",
+        f"--policy.train_expert_only={str(not full_finetune).lower()}",
+        f"--policy.chunk_size={chunk_size}",
+        f"--policy.n_action_steps={min(10, chunk_size)}",
+        "--policy.empty_cameras=0",
+        "--policy.push_to_hub=false",
+        f"--output_dir={output.resolve()}",
+        "--job_name=smolvla_vial",
+        f"--batch_size={batch_size}",
+        f"--steps={steps}",
+        f"--num_workers={workers}",
+        f"--save_freq={save_freq}",
+        f"--log_freq={log_freq}",
+        "--seed=1000",
+    ]
+
+
 def run_training_with_metrics(command: list[str], output: Path, log_freq: int) -> tuple[Path, Path]:
     """Mirror LeRobot output and store its periodic, window-averaged loss as CSV."""
     output = output.resolve()
@@ -429,11 +469,11 @@ def run_training_with_metrics(command: list[str], output: Path, log_freq: int) -
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inspect", "convert", "repair", "fix-stats", "fix-indices", "download", "train"))
+    parser.add_argument("action", choices=("inspect", "convert", "repair", "fix-stats", "fix-indices", "download", "download-smolvla", "train", "train-smolvla"))
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--lerobot", type=Path, default=DEFAULT_LEROBOT)
-    parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
-    parser.add_argument("--output", type=Path, default=REPO_ROOT / "outputs" / "pi05_vial")
+    parser.add_argument("--weights", type=Path, default=None, help="Local base checkpoint; defaults depend on the train action")
+    parser.add_argument("--output", type=Path, default=None, help="Training output; defaults depend on the train action")
     parser.add_argument("--repo-id", default="local/pi05_vial")
     parser.add_argument("--source-stats", type=Path, default=None, help="Original v2.1 meta/stats.json; defaults to the *_old conversion backup")
     parser.add_argument("--batch-size", type=int, default=8)
@@ -446,17 +486,24 @@ def main() -> None:
     parser.add_argument("--full-finetune", action="store_true", help="Train the VLM as well; uses more VRAM")
     parser.add_argument("--dry-run", action="store_true")
     args, extra = parser.parse_known_args()
-    if args.action != "train" and extra:
-        parser.error("Extra LeRobot flags are only supported for train")
-    if args.action == "download":
+    is_smolvla = args.action in ("download-smolvla", "train-smolvla")
+    if args.weights is None:
+        args.weights = DEFAULT_SMOLVLA_WEIGHTS if is_smolvla else DEFAULT_WEIGHTS
+    if args.output is None:
+        args.output = REPO_ROOT / "outputs" / ("smolvla_vial" if args.action == "train-smolvla" else "pi05_vial")
+    if args.action not in ("train", "train-smolvla") and extra:
+        parser.error("Extra LeRobot flags are only supported for train and train-smolvla")
+    if args.action in ("download", "download-smolvla"):
         from huggingface_hub import snapshot_download
 
-        args.weights.mkdir(parents=True, exist_ok=True)
-        print(f"Downloading lerobot/pi05_base to {args.weights.resolve()}", flush=True)
-        snapshot_download(repo_id="lerobot/pi05_base", local_dir=args.weights)
-        print("Base weights downloaded. The gated PaliGemma tokenizer requires HF access during training.")
+        repo_id = "lerobot/pi05_base" if args.action == "download" else "lerobot/smolvla_base"
+        target = args.weights
+        target.mkdir(parents=True, exist_ok=True)
+        print(f"Downloading {repo_id} to {target.resolve()}", flush=True)
+        snapshot_download(repo_id=repo_id, local_dir=target)
+        print("Base weights downloaded.")
         return
-    summary = inspect_dataset(args.dataset, check_schema=args.action == "inspect" or args.action == "train")
+    summary = inspect_dataset(args.dataset, check_schema=args.action in ("inspect", "train", "train-smolvla"))
     print(json.dumps(summary, indent=2), flush=True)
     if args.action == "inspect":
         return
@@ -491,17 +538,28 @@ def main() -> None:
         if summary["version"] != "v3.0":
             raise ValueError("Dataset is v2.1. Run 'convert' first.")
         ensure_quantile_stats_match(args.dataset, args.source_stats)
-        if not (args.weights / "config.json").is_file():
-            raise ValueError(f"Base checkpoint config.json missing in {args.weights}; run 'download' first")
-        command = build_train_command(
-            args.dataset, args.weights, args.output, args.batch_size, args.steps, args.workers,
-            full_finetune=args.full_finetune, log_freq=args.log_freq, save_freq=args.save_freq,
-            chunk_size=args.chunk_size, rtc_max_delay=args.rtc_max_delay,
-        )
+        weights = args.weights
+        if not (weights / "config.json").is_file():
+            download_action = "download" if args.action == "train" else "download-smolvla"
+            raise ValueError(f"Base checkpoint config.json missing in {weights}; run '{download_action}' first")
+        if args.action == "train":
+            command = build_train_command(
+                args.dataset, weights, args.output, args.batch_size, args.steps, args.workers,
+                full_finetune=args.full_finetune, log_freq=args.log_freq, save_freq=args.save_freq,
+                chunk_size=args.chunk_size, rtc_max_delay=args.rtc_max_delay,
+            )
+        else:
+            if args.rtc_max_delay:
+                raise ValueError("train-smolvla does not expose RTC setup; omit --rtc-max-delay")
+            command = build_smolvla_train_command(
+                args.dataset, weights, args.output, args.batch_size, args.steps, args.workers,
+                full_finetune=args.full_finetune, log_freq=args.log_freq, save_freq=args.save_freq,
+                chunk_size=args.chunk_size,
+            )
         command += extra
     print("Command:", " ".join(command), flush=True)
     if not args.dry_run:
-        if args.action == "train":
+        if args.action in ("train", "train-smolvla"):
             if args.rtc_max_delay:
                 check = ("import inspect; from lerobot.policies.pi05.configuration_pi05 import PI05Config; "
                          "from lerobot.policies.pi05 import modeling_pi05 as m; "

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.pipeline import (
-    build_train_command, ensure_quantile_stats_match, inspect_dataset,
+    build_smolvla_train_command, build_train_command, ensure_quantile_stats_match, inspect_dataset,
     main, make_conversion_command, repair_quantile_stats, run_training_with_metrics,
     unexpected_parquet_columns,
 )
@@ -63,6 +63,16 @@ class PipelineTest(unittest.TestCase):
         command = build_train_command(Path("/data/demo"), Path("/weights/pi05_base"), Path("/runs/demo"), 8, 100, 2)
         self.assertEqual(command[:3], [sys.executable, "-m", "scripts.train_latest"])
         self.assertIn("--save_freq=2000", command)
+
+    def test_smolvla_training_uses_its_base_policy_and_runner(self):
+        command = build_smolvla_train_command(
+            Path("/data/demo"), Path("/weights/smolvla_base"), Path("/runs/demo"), 8, 100, 2,
+        )
+        self.assertEqual(command[:3], [sys.executable, "-m", "scripts.train_smolvla"])
+        self.assertIn("--policy.type=smolvla", command)
+        self.assertIn(f"--policy.pretrained_path={Path('/weights/smolvla_base').resolve()}", command)
+        self.assertIn("--policy.freeze_vision_encoder=true", command)
+        self.assertIn("--policy.n_action_steps=10", command)
 
     def test_training_prunes_only_after_last_checkpoint_is_updated(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:

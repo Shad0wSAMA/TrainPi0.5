@@ -1,0 +1,20 @@
+# SmolVLA 微调：与 PI0.5 使用同一份 v3 LeRobot 数据集，但输出到独立目录。
+# 首次运行前：在 lerobot/ 中安装 SmolVLA 依赖：
+#   pip install -e ".[training,smolvla]"
+# 然后下载基座模型：
+#   python -m scripts.pipeline download-smolvla
+cd /opt/NeMo/TrainPi0.5
+source venv/bin/activate
+
+# 正式训练：默认冻结视觉编码器，仅训练 action expert；每 2000 步保存最新检查点。
+python -m scripts.pipeline train-smolvla \
+  --dataset datasets/recording_dual_so101_3_task \
+  --output outputs/smolvla_dual_so101_3_task \
+  --steps 20000 \
+  --batch-size 16 \
+  --workers 4 \
+  --log-freq 100 \
+  --save-freq 2000 \
+  --chunk-size 40
+
+# 显存足够时可追加 --full-finetune，以同时训练视觉语言主干。

@@ -2,7 +2,7 @@
 
 这个仓库提供本地数据检查、LeRobot v2.1 → v3.0 转换、基座权重下载和训练启动脚本。实际模型、数据加载与优化器由固定版本的 [LeRobot v0.6.1](https://github.com/huggingface/lerobot/releases/tag/v0.6.1) 提供，避免复制并维护一套会过时的训练实现。
 
-训练步骤、默认参数及 π₀.₅ 训练注意事项见[训练流程指南](docs/training_guide.md)。
+训练步骤、默认参数及 π₀.₅ 训练注意事项见[训练流程指南](docs/training_guide.md)。同一份已转换的数据也可训练 SmolVLA：先在 `lerobot/` 执行 `pip install -e ".[training,smolvla]"`，再运行 `python -m scripts.pipeline download-smolvla`；完整启动命令见 [smolvla_train_command.txt](smolvla_train_command.txt)。SmolVLA 与 π₀.₅ 必须使用不同的输出目录。
 
 ## 数据格式
 
