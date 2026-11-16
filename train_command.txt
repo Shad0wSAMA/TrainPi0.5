@@ -16,3 +16,9 @@ python -m scripts.pipeline train \
   --save-freq 2000 \
   --chunk-size 40 \
   --rtc-max-delay 15
+
+# 中断后续训：已有 last 检查点时，取消下面三行的注释并单独运行。
+# 训练总步数沿用检查点配置（上面的示例为 20000 步）。
+# python -m scripts.train_latest \
+#   --config_path=outputs/pi05_dual_so101_3_task/checkpoints/last/pretrained_model/train_config.json \
+#   --resume=true

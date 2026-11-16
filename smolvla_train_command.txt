@@ -18,3 +18,9 @@ python -m scripts.pipeline train-smolvla \
   --chunk-size 40
 
 # 显存足够时可追加 --full-finetune，以同时训练视觉语言主干。
+
+# 中断后续训：已有 last 检查点时，取消下面三行的注释并单独运行。
+# 训练总步数沿用检查点配置（上面的示例为 20000 步）。
+# python -m scripts.train_smolvla \
+#   --config_path=outputs/smolvla_dual_so101_3_task/checkpoints/last/pretrained_model/train_config.json \
+#   --resume=true
