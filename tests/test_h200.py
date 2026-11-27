@@ -20,6 +20,9 @@ class H200Test(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'encoder resize'):
                 check(root)
             (root/'config.json').write_text(json.dumps({'type':'smolvla','resize_imgs_with_padding':[256,256]}))
+            with self.assertRaisesRegex(ValueError,'external image resize'):
+                check(root)
+            (root/'policy_preprocessor.json').write_text(json.dumps({'steps':[]}))
             self.assertEqual(check(root)['encoder_size'],[256,256])
 
     def test_checkpoint_config_accepts_smolvla_resize_override(self):
@@ -38,6 +41,8 @@ class H200Test(unittest.TestCase):
                 main()
             args=run.call_args.args[0]
             self.assertEqual((args.image_width,args.image_height),(256,256))
+            self.assertEqual(args.dataset.name,'recording_dual_so101_bin')
+            self.assertEqual(args.dataset.parent.name,'data_1126')
 
     def test_smolvla_square_encoder_override_includes_resume(self):
         args=SimpleNamespace(resume=Path('train_config.json'),policy='smolvla',steps=20000,save_freq=5000,

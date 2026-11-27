@@ -13,7 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "datasets/data_1126"
-DATASET = ROOT / "datasets/prepared_data1126"
+STATS_CACHE = ROOT / ".cache/dataset_metadata"
 WEIGHTS = ROOT / "models/smolvla_base"
 TASKS = ("bin", "box", "light")
 CAMERAS = {"observation.images.head": "observation.images.camera1",
@@ -132,51 +132,71 @@ def source_fingerprint(roots):
     return digest.hexdigest()
 
 
-def prepare_one(source, destination, eval_split=.1):
-    from lerobot.datasets.aggregate import aggregate_datasets
-    roots = [Path(source)]
-    fingerprint = source_fingerprint(roots)
-    manifest = Path(destination) / "preparation.json"
-    if Path(destination).exists():
-        if (not manifest.is_file() or read_json(manifest)["source_fingerprint"] != fingerprint
-                or read_json(manifest).get("eval_split") != eval_split):
-            raise ValueError(f"Existing destination is incomplete or stale; select a fresh --dataset: {destination}")
-        report, _ = audit(destination)
-        return report
-    reports = [audit(p)[0] for p in roots]
-    # Separate files avoid FFmpeg concatenation/re-encoding and preserve exact video timestamps.
-    aggregate_datasets(repo_ids=[f"local/{p.name}" for p in roots], roots=roots,
-        aggr_repo_id=f"local/{Path(source).name}", aggr_root=Path(destination),
-        concatenate_videos=False, concatenate_data=False)
-    report, arrays = audit(destination)
-    # Exact pooled statistics, rather than averaged per-episode percentiles.
-    stats_path = Path(destination) / "meta/stats.json"
-    stats = read_json(stats_path)
+def task_dataset(task, parent=SOURCE):
+    return Path(parent) / f"recording_dual_so101_{task}"
+
+
+def stats_cache_path(source, eval_split=.1):
+    source = Path(source).resolve()
+    key = hashlib.sha256(str(source).encode()).hexdigest()[:12]
+    return STATS_CACHE / f"{source.name}_{key}_eval_{eval_split:.12g}.json"
+
+
+def prepare_one(source, eval_split=.1):
+    """Validate a source in place and cache only training statistics, never dataset files."""
+    source = Path(source).resolve()
+    if not 0 <= eval_split < 1:
+        raise ValueError("eval_split must be in [0,1)")
+    fingerprint = source_fingerprint([source])
+    manifest = stats_cache_path(source, eval_split)
+    if manifest.resolve().is_relative_to(source):
+        raise ValueError("Training statistics cache must stay outside the read-only source dataset")
+    if manifest.is_file():
+        try:
+            cached = read_json(manifest)
+        except json.JSONDecodeError:
+            cached = {}
+        if cached.get("format_version") == 1 and cached.get("source_fingerprint") == fingerprint and cached.get("eval_split") == eval_split:
+            return cached["report"]
+    report, arrays = audit(source)
     import numpy as np
     import pyarrow.parquet as pq
-    episode_rows = [row for p in sorted((Path(destination) / "meta/episodes").rglob("*.parquet"))
+    episode_rows = [row for p in sorted((source / "meta/episodes").rglob("*.parquet"))
                     for row in pq.read_table(p).to_pylist()]
     episode_rows.sort(key=lambda row: row["episode_index"])
-    n_train = len(episode_rows) - math.ceil(len(episode_rows) * eval_split)
-    if n_train <= 0:
+    task_groups = {}
+    for episode in episode_rows:
+        key = episode["tasks"][0] if episode.get("tasks") else ""
+        task_groups.setdefault(key, []).append(episode)
+    training = []
+    for episodes in task_groups.values():
+        training.extend(episodes[:len(episodes)-math.ceil(len(episodes)*eval_split)])
+    if not training:
         raise ValueError("No training episodes remain")
-    train_end = episode_rows[n_train-1]["dataset_to_index"]
+    selected = np.zeros(len(arrays["action"]), dtype=bool)
+    for episode in training:
+        selected[episode["dataset_from_index"]:episode["dataset_to_index"]] = True
+    stats = {}
     for key, values in arrays.items():
-        v = values[:train_end].astype(np.float64)
+        v = values[selected].astype(np.float64)
         stats[key] = {"min": v.min(0).tolist(), "max": v.max(0).tolist(),
             "mean": v.mean(0).tolist(), "std": v.std(0).tolist(), "count": [len(v)],
             "q01": np.quantile(v, .01, axis=0).tolist(), "q99": np.quantile(v, .99, axis=0).tolist()}
-    write_json(stats_path, stats)
-    write_json(manifest, {"source_fingerprint": fingerprint, "sources": reports,
+    payload = {"format_version": 1, "source_root": str(source), "source_fingerprint": fingerprint, "stats": stats,
         "report": report, "camera_map": CAMERAS, "joint_names": NAMES,
-        "eval_split": eval_split, "normalization_train_episodes": list(range(n_train)),
-        "gripper_semantics": "recorded leader trigger; >=25 open, <25 close; preserve continuous labels"})
+        "eval_split": eval_split, "normalization_train_episodes": sorted(ep["episode_index"] for ep in training),
+        "gripper_semantics": "recorded leader trigger; >=25 open, <25 close; preserve continuous labels"}
+    temporary = manifest.with_name(f".{manifest.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        write_json(temporary, payload)
+        os.replace(temporary, manifest)
+    finally:
+        temporary.unlink(missing_ok=True)
     return report
 
 
-def prepare(parent=SOURCE, destination=DATASET, eval_split=.1):
-    return {task: prepare_one(Path(parent) / f"recording_dual_so101_{task}", Path(destination) / task, eval_split)
-            for task in TASKS}
+def prepare(parent=SOURCE, eval_split=.1):
+    return {task: prepare_one(task_dataset(task, parent), eval_split) for task in TASKS}
 
 
 def download():
@@ -220,6 +240,8 @@ def train_command(args):
                                          ("accumulation", "accelerator.gradient_accumulation.steps", "accumulation_explicit")):
             if getattr(args, explicit, False):
                 command.append(f"--{flag}={getattr(args, argument)}")
+        if getattr(args, "dataset", None) is not None:
+            command.append(f"--dataset.root={args.dataset.resolve()}")
         if getattr(args, "policy", "smolvla") == "smolvla":
             command.append(f"--policy.resize_imgs_with_padding={json.dumps(smolvla_encoder_size(args), separators=(',', ':'))}")
         return command
@@ -276,7 +298,11 @@ def run_training(args, extra):
             raise ValueError(f"Requested {args.policy} but resume checkpoint is {saved['policy']['type']}; select the correct model checkpoint")
         args.policy = saved["policy"]["type"]
         args.output = Path(saved["output_dir"])
-        args.dataset = Path(saved["dataset"]["root"])
+        recorded = Path(saved["dataset"]["root"])
+        if not getattr(args, "dataset_explicit", False):
+            task = next((task for task in TASKS if recorded.name in (task, f"recording_dual_so101_{task}")), None)
+            args.dataset = task_dataset(task, getattr(args, "source", SOURCE)) if task else recorded
+        args.eval_split = saved["dataset"].get("eval_split", 0.0)
     command = train_command(args) + extra
     print(subprocess.list2cmdline(command), flush=True)
     if args.dry_run:
@@ -284,20 +310,20 @@ def run_training(args, extra):
     if not args.resume:
         if args.output.exists():
             raise ValueError(f"Output already exists: {args.output}. Use --resume or a new --output.")
-        audit(args.dataset)
-        manifest = read_json(args.dataset / "preparation.json")
-        if args.eval_split and manifest.get("eval_split") != args.eval_split:
-            raise ValueError("Prepared normalization split differs. Prepare a new dataset with the requested --eval-split.")
         if args.policy == "smolvla" and not (WEIGHTS / "model.safetensors").exists():
             raise ValueError("Missing SmolVLA weights. Run download first.")
+    prepare_one(args.dataset, args.eval_split)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     log_dir = ROOT / "logs" / args.policy / args.output.name
     log_dir.mkdir(parents=True, exist_ok=True)
     os.environ["SMOLVLA_METRICS_PATH"] = str(log_dir / f"metrics_{stamp}.jsonl")
     os.environ["POLICY_IMAGE_SIZE"] = f"{args.image_height},{args.image_width}"
+    os.environ["TRAIN_DATA_STATS_PATH"] = str(stats_cache_path(args.dataset, args.eval_split).resolve())
     os.environ["HF_HUB_OFFLINE"] = "1"
     write_json(log_dir / f"command_{stamp}.json", {"command": command,
-        "input_image_size": [args.image_height, args.image_width],
+        "target_image_size": [args.image_height, args.image_width],
+        "dataset_root": str(args.dataset.resolve()),
+        "training_statistics": os.environ["TRAIN_DATA_STATS_PATH"],
         "smolvla_encoder_size": smolvla_encoder_size(args) if args.policy == "smolvla" else None})
     with (log_dir / f"train_{stamp}.log").open("w", encoding="utf-8") as log:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -324,7 +350,7 @@ def main():
     parser.add_argument("--task", choices=TASKS)
     parser.add_argument("--video-backend", choices=("pyav", "torchcodec"), default="pyav")
     parser.add_argument("--source", type=Path, default=SOURCE)
-    parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--dataset", type=Path, help="Read an existing single-task dataset directly; never copies files")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", type=Path)
     for name, default in (("steps", 20000), ("workers", 8), ("accumulation", 1),
@@ -339,7 +365,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--full-finetune", action="store_true", help="SmolVLA only: unfreeze VLM (use a smaller batch)")
     args, extra = parser.parse_known_args()
-    for name in ("policy", "batch_size", "workers", "accumulation"):
+    for name in ("policy", "batch_size", "workers", "accumulation", "dataset"):
         flag = "--" + name.replace("_", "-")
         setattr(args, name + "_explicit", any(token == flag or token.startswith(flag + "=") for token in sys.argv[1:]))
     args.batch_size = args.batch_size if args.batch_size is not None else 64
@@ -363,9 +389,11 @@ def main():
         print(json.dumps(reports, indent=2))
     elif args.action == "prepare":
         if args.task:
-            result = prepare_one(args.source / f"recording_dual_so101_{args.task}", args.dataset or DATASET / args.task, args.eval_split)
+            result = prepare_one(args.dataset or task_dataset(args.task, args.source), args.eval_split)
         else:
-            result = prepare(args.source, args.dataset or DATASET, args.eval_split)
+            if args.dataset:
+                parser.error("prepare --dataset requires --task; prepare without --dataset reads all three source tasks")
+            result = prepare(args.source, args.eval_split)
         print(json.dumps(result, indent=2))
     elif args.action == "download":
         download()
@@ -379,7 +407,7 @@ def main():
         trials = ((32, 4), (64, 8), (64, 16))
         for batch_size, workers in trials:
             trial = copy.copy(args)
-            trial.dataset = args.dataset or DATASET / (args.task or "bin")
+            trial.dataset = args.dataset or task_dataset(args.task or "bin", args.source)
             trial.output = ROOT / "outputs" / f"benchmark_{stamp}_b{batch_size}_w{workers}"
             trial.batch_size, trial.workers = batch_size, workers
             trial.steps, trial.accumulation = 20, 1
@@ -413,12 +441,12 @@ def main():
                     print(task, lines[-1])
     elif args.action == "train-all":
         if args.task or args.dataset or args.resume:
-            parser.error("train-all uses three separate prepared datasets; use train for custom paths/resume")
+            parser.error("train-all reads three source datasets; use --source for a custom parent or train for a single dataset")
         output = args.output or ROOT / f"outputs/{args.policy}_data1126"
         queue = {"state": "running", "policy": args.policy, "pid": os.getpid(),
                  "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "target_steps": args.steps, "tasks": {}}
         for task in TASKS:
-            args.dataset, args.output = DATASET / task, output / task
+            args.dataset, args.output = task_dataset(task, args.source), output / task
             args.resume = None
             latest = args.output / "checkpoints/latest.json"
             if latest.is_file():
@@ -442,7 +470,7 @@ def main():
     else:
         if not args.task and not args.resume:
             parser.error("train requires --task bin|box|light")
-        args.dataset = args.dataset or DATASET / (args.task or "bin")
+        args.dataset = args.dataset or task_dataset(args.task or "bin", args.source)
         args.output = args.output or ROOT / f"outputs/{args.policy}_data1126" / (args.task or "resume")
         run_training(args, extra)
 

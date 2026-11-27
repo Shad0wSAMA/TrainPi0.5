@@ -40,17 +40,30 @@ def main():
     original_update = lerobot_train.update_policy
     original_checkpoint = lerobot_train.update_last_checkpoint
     original_processors = lerobot_train.make_pre_post_processors
+    original_datasets = lerobot_train.make_train_eval_datasets
     metrics_path = os.environ.get("SMOLVLA_METRICS_PATH")
+    def datasets_with_training_stats(config):
+        train_dataset, eval_dataset = original_datasets(config)
+        cache = os.environ.get("TRAIN_DATA_STATS_PATH")
+        if cache:
+            from scripts.dataset_stats import apply_training_stats
+            train_dataset, eval_dataset = apply_training_stats(
+                train_dataset, eval_dataset, cache, config.dataset.root, config.dataset.eval_split)
+            count = int(train_dataset.meta.stats["action"]["count"][0])
+            print(f"Reading source dataset directly; training-only statistics applied in memory ({count} frames).", flush=True)
+        return train_dataset, eval_dataset
     def processors_with_resize(*args, **kwargs):
         preprocessor, postprocessor = original_processors(*args, **kwargs)
         config = kwargs.get("policy_cfg") or (args[0] if args else None)
         size = os.environ.get("POLICY_IMAGE_SIZE") or os.environ.get("ACT_IMAGE_SIZE")
         if config is not None and config.type in ("act", "smolvla") and size:
-            from scripts.act_resolution import add_act_resize
+            from scripts.act_resolution import configure_policy_resolution
             height, width = map(int, size.split(","))
-            preprocessor = add_act_resize(preprocessor, height, width)
-            encoder = f"; encoder pads to {config.resize_imgs_with_padding}" if config.type == "smolvla" else ""
-            print(f"{config.type} images resized to {width}x{height} before normalization{encoder} (saved in checkpoint).", flush=True)
+            preprocessor = configure_policy_resolution(preprocessor, config, height, width)
+            if config.type == 'smolvla':
+                print(f"smolvla uses built-in RGB resize to {config.resize_imgs_with_padding}; padding metadata preserved (saved in checkpoint).",flush=True)
+            else:
+                print(f"act images resized to {width}x{height} before normalization (saved in checkpoint).",flush=True)
         return preprocessor, postprocessor
     def update_with_metrics(*args, **kwargs):
         started = time.perf_counter()
@@ -76,12 +89,14 @@ def main():
     lerobot_train.update_policy = update_with_metrics
     lerobot_train.update_last_checkpoint = record_checkpoint
     lerobot_train.make_pre_post_processors = processors_with_resize
+    lerobot_train.make_train_eval_datasets = datasets_with_training_stats
     try:
         lerobot_train.main()
     finally:
         lerobot_train.update_policy = original_update
         lerobot_train.update_last_checkpoint = original_checkpoint
         lerobot_train.make_pre_post_processors = original_processors
+        lerobot_train.make_train_eval_datasets = original_datasets
 
 
 if __name__ == "__main__":

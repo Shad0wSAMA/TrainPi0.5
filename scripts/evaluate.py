@@ -2,10 +2,10 @@
 import argparse
 from pathlib import Path
 
-from scripts.training import configure_environment, write_json, NAMES
+from scripts.training import configure_environment, write_json, NAMES, TASKS, task_dataset
 
 
-def evaluate(checkpoint, samples=32):
+def evaluate(checkpoint, samples=32, dataset_root=None):
     import os
     configure_environment()
     os.environ['HF_HUB_OFFLINE'] = '1'
@@ -23,6 +23,13 @@ def evaluate(checkpoint, samples=32):
     torch.manual_seed(1126)
     checkpoint = Path(checkpoint).resolve()
     cfg = TrainPipelineConfig.from_pretrained(checkpoint, cli_args=[])
+    if dataset_root is not None:
+        cfg.dataset.root = str(Path(dataset_root).resolve())
+    else:
+        recorded=Path(cfg.dataset.root)
+        task=next((task for task in TASKS if recorded.name in (task,f'recording_dual_so101_{task}')),None)
+        if task is not None and task_dataset(task).is_dir():
+            cfg.dataset.root = str(task_dataset(task).resolve())
     cfg.policy.device = 'cuda'
     if cfg.policy.type == 'smolvla':
         cfg.policy.load_vlm_weights = False
@@ -60,7 +67,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--checkpoint', type=Path, required=True, help='.../checkpoints/000xxx/pretrained_model')
     parser.add_argument('--samples', type=int, default=32)
+    parser.add_argument('--dataset', type=Path, help='Read this source dataset directly; useful for old checkpoint paths')
     args = parser.parse_args()
     if args.samples <= 0:
         parser.error('samples must be positive')
-    print(__import__('json').dumps(evaluate(args.checkpoint,args.samples), indent=2))
+    print(__import__('json').dumps(evaluate(args.checkpoint,args.samples,args.dataset), indent=2))

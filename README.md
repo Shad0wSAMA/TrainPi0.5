@@ -2,6 +2,42 @@
 
 本分支 `codex/h200-act-smolvla` 面向单卡 NVIDIA H200 的 Linux 服务器。使用 `datasets/data_1126` 中的 bin、box、light，分别训练三个ACT和三个SmolVLA；任务之间、模型系列之间均不共享训练状态。Windows版本保留在另一个分支和工作目录。
 
+## 已安装环境：更新并直接读取原数据
+
+已有服务器环境不需要重新复制数据。先等待当前训练写完完整检查点，再在训练终端按Ctrl+C停止，然后在仓库根目录执行：
+
+```bash
+git pull --ff-only origin codex/h200-act-smolvla
+# 只检查和缓存小型JSON；不会复制视频、Parquet或改写原meta/stats.json
+.venv/bin/python -m scripts.training audit
+.venv/bin/python -m scripts.training prepare
+# 可选：检查实际读取路径，应该包含 datasets/data_1126/recording_dual_so101_bin
+.venv/bin/python -m scripts.training train --policy act --task bin --dry-run
+# 三个任务分别训练；发现已有检查点会自动续训
+bash train_h200.sh act all --image-width 256 --image-height 256
+# 或者训练三个SmolVLA
+bash train_h200.sh smolvla all --image-width 256 --image-height 256
+```
+
+原数据放在其他磁盘时：
+
+```bash
+.venv/bin/python -m scripts.training prepare --source /data/data_1126
+bash train_h200.sh act all --source /data/data_1126 --image-width 256 --image-height 256
+# 单个旧checkpoint恢复，自动把prepared路径改为上面这个原数据父目录
+.venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --source /data/data_1126 --steps 20000 --save-freq 5000
+# 也可明确指定一个原任务目录
+.venv/bin/python -m scripts.training train --policy smolvla --task bin --dataset /data/data_1126/recording_dual_so101_bin
+```
+
+可用以下命令查看占用（不存在的旧目录可忽略）：
+
+```bash
+du -sh datasets/data_1126 datasets/prepared_data1126 .cache/dataset_metadata 2>/dev/null
+```
+
+更新后的训练不再依赖旧 `datasets/prepared_data1126`，但不会自动删除它。确认实际训练日志指向原任务目录后，可手动清理这份旧副本。模型、优化器检查点和日志仍正常保存，不属于数据集复制。
+
 ## 从克隆到启动
 
 建议新建服务器目录，避免复用之前PI0.5的虚拟环境和LeRobot checkout。
@@ -48,7 +84,11 @@ datasets/data_1126/
 bash smoke_h200.sh
 ```
 
-`prepare` 为三个任务分别创建 `datasets/prepared_data1126/{bin,box,light}`，不合并任务，不修改原始数据，不重编码视频。检查全局连续index、episode范围、缺失文件、NaN/Inf、12维关节顺序、三路480×640视频及夹爪范围。每任务最后10个完整episode留作验证，前90个用于训练，归一化统计只用训练集。准备目录保存来源指纹；源数据变化或中间结果不完整时拒绝覆盖，请选择新的 `--dataset`。
+训练直接读取 `datasets/data_1126/recording_dual_so101_{bin,box,light}`，不再创建 `prepared_data1126`，不复制或重新编码视频，也不复制Parquet。`prepare` 现在只检查原数据，并在 `.cache/dataset_metadata/` 保存小型JSON（数据指纹、训练episode清单、状态/动作统计）；训练入口会自动完成这一步，所以也可以直接启动训练。源目录的文件、`meta/stats.json`、动作和夹爪标签均不修改。
+
+检查包括全局连续index、episode范围、缺失文件、NaN/Inf、12维关节顺序、三路480×640视频及夹爪范围。每任务最后10个完整episode留作验证，前90个用于训练；统计只用训练集，并在LeRobot创建数据集后注入内存，随检查点处理器保存。源数据或验证划分变化时自动重算小型缓存。视频仍在加载时解码，256×256缩放仍由模型处理器完成。
+
+自定义原数据父目录可用 `--source /data/data_1126`；单独指定某个任务原目录可用 `train --task bin --dataset /data/data_1126/recording_dual_so101_bin`。`--dataset` 始终是读取路径，不再是准备副本的输出路径。已有旧checkpoint若记录了 `prepared_data1126/bin`、`box` 或 `light`，续训会自动映射回对应的原任务目录，同时沿用checkpoint保存的归一化状态。确认更新后的启动命令指向原数据之后，可自行清理不再使用的旧副本；脚本不会自动删除数据目录。
 
 `smoke_h200.sh` 对六个模型各跑4步GPU训练、验证和完整保存，再分别对两种模型验证4→8步续训和4样本离线推理。短测输出独立于正式训练，正式训练从各自初始模型开始。脚本失败即停止，不继续长跑。
 
@@ -112,9 +152,9 @@ BATCH_SIZE=16 bash train_h200.sh smolvla bin --full-finetune
 
 SmolVLA默认加载基座全部权重、冻结VLM并训练action expert/状态投影。`load_vlm_weights=false` 是避免重复加载VLM基座，完整SmolVLA权重仍从 `models/smolvla_base/model.safetensors` 加载。ACT是独立初始化的transformer与ImageNet ResNet18，不加载SmolVLA。
 
-两种模型都在归一化之前使用原生 `image_crop_resize_processor`，将三路图像直接缩放到256×256，配置随 `policy_preprocessor.json` 保存；不用重新压缩视频。输入接口仍接受原始三路图像，训练和推理保持一致。此处采用直接缩放（4:3变为正方形），不裁切画面。低分辨率会减少模型计算和显存，但须验证小物体与抓取接触细节。
+ACT在归一化之前使用原生 `image_crop_resize_processor`，将三路图像直接缩放到256×256，配置随 `policy_preprocessor.json` 保存；SmolVLA使用模型原生的 `prepare_images` 缩放和补边，不额外经过通用缩放器，避免把数据集的 `*_is_pad` 图像填充标记误当作RGB图像。两种视觉编码器实际输入都为256×256，不用重新压缩视频。输入接口仍接受原始三路图像，训练和推理保持一致。ACT直接缩放，SmolVLA等比补边，两者均不裁切画面。低分辨率会减少模型计算和显存，但须验证小物体与抓取接触细节。
 
-SmolVLA还将 `policy.resize_imgs_with_padding` 保存为 `[256,256]`，避免在模型内部放大回原基座的512×512。其视觉连接层要求方形patch网格且每边是64的倍数；256满足约束，无需额外补边。自定义非方形尺寸时会先按指定尺寸缩放，再补边到满足约束的方形编码尺寸。共用环境变量为 `IMAGE_WIDTH` / `IMAGE_HEIGHT`；`ACT_IMAGE_WIDTH` / `ACT_IMAGE_HEIGHT` 和 `SMOLVLA_IMAGE_WIDTH` / `SMOLVLA_IMAGE_HEIGHT` 可分别覆盖对应模型。
+SmolVLA将 `policy.resize_imgs_with_padding` 保存为 `[256,256]`，不会放大回原基座的512×512。其视觉连接层要求方形patch网格且每边是64的倍数；建议保持宽高相等且为64的倍数，自定义尺寸时取宽高较大值向上对齐为编码器方形边长。共用环境变量为 `IMAGE_WIDTH` / `IMAGE_HEIGHT`；`ACT_IMAGE_WIDTH` / `ACT_IMAGE_HEIGHT` 和 `SMOLVLA_IMAGE_WIDTH` / `SMOLVLA_IMAGE_HEIGHT` 可分别覆盖对应模型。SmolVLA的处理器输出仍可显示原始480×640，模型内随后缩放到256×256，不代表视觉编码器仍在处理大图。
 
 若服务器已经在训练旧分辨率，更新文件不会改变正在运行的进程。先等待完整检查点并停止训练，然后执行：
 
@@ -125,7 +165,7 @@ bash train_h200.sh act all --image-width 256 --image-height 256
 bash train_h200.sh smolvla all --image-width 256 --image-height 256
 ```
 
-旧检查点的权重和优化器可继续恢复；缩放处理器会替换为256×256，SmolVLA内部编码尺寸也会覆盖为256×256。更新后新保存的检查点才包含新配置；旧模型不会因git pull自动改变。可检查保存结果：
+旧检查点的权重和优化器可继续恢复；ACT缩放处理器会替换为256×256，SmolVLA会移除之前冗余的外部缩放、将内部编码尺寸覆盖为256×256，并保留填充标记。更新后新保存的检查点才包含新配置；旧模型不会因git pull自动改变。可检查保存结果：
 
 ```bash
 .venv/bin/python -m scripts.check_resolution --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model
@@ -165,6 +205,8 @@ ACT训练loss是L1+10×KL，验证采用推理模式，量级不可与训练总l
 # 物理单位关节MAE、夹爪触发准确率，使用留出episode
 .venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model --samples 64
 .venv/bin/python -m scripts.evaluate --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model --samples 64
+# 老检查点评估时也可明确指定原始数据，避免依赖已删除的准备目录
+.venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/005000/pretrained_model --dataset datasets/data_1126/recording_dual_so101_bin --samples 64
 ```
 
 测速报告写入 `reports/benchmark_{policy}.json`；JSONL记录数据等待、预处理、GPU更新耗时和峰值显存。先判断瓶颈再增大workers或改视频编码，不以文件大小推断训练速度。
