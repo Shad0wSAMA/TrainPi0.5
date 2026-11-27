@@ -1,4 +1,4 @@
-# Reference dependencies for the existing H200 environment; setup_h200.sh only activates it.
+# Existing venv: setup_h200.sh installs only missing or incompatible dependencies.
 -e ./lerobot[training,smolvla]
 torch==2.10.0
 torchvision==0.25.0

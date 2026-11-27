@@ -9,6 +9,8 @@
 ```bash
 git pull --ff-only origin codex/h200-act-smolvla
 source venv/bin/activate
+# 更新后补齐依赖；满足版本要求的包会跳过
+bash setup_h200.sh
 # 只检查和缓存小型JSON；不会复制视频、Parquet或改写原meta/stats.json
 venv/bin/python -m scripts.training audit
 venv/bin/python -m scripts.training prepare
@@ -52,11 +54,15 @@ cd TrainPi0.5
 
 ```bash
 source venv/bin/activate
-# 或者使用项目入口，效果相同
+# 激活现有环境，并补齐依赖
 source setup_h200.sh
+# 仅激活，不检查或安装包
+source setup_h200.sh --activate-only
 ```
 
-`setup_h200.sh` 只激活现有 `venv`，不创建 `.venv` / `.bootstrap`，不安装或升级依赖，不下载Python、LeRobot或模型。环境缺失时直接报错。需要激活当前终端时必须使用 `source`；`bash setup_h200.sh` 只会在子进程中激活。`train_h200.sh` 和 `smoke_h200.sh` 会自动激活同一个 `venv`。
+`setup_h200.sh` 复用现有 `venv`，不创建 `.venv` / `.bootstrap`。默认检查并安装所需依赖：满足版本要求的包保持原样，缺失或版本不匹配的包才安装或调整；已安装的LeRobot不会重复执行editable安装，但会补齐training/smolvla扩展所需依赖。PyTorch固定使用CUDA12.8 wheel，TorchCodec缺失时使用CPU wheel。最后执行 `pip check`，不自动下载Python、LeRobot源码或模型。环境缺失时直接报错。
+
+需要激活当前终端时使用 `source setup_h200.sh`；`bash setup_h200.sh` 同样能安装依赖，但环境激活只在子进程生效。`train_h200.sh` 和 `smoke_h200.sh` 使用 `--activate-only`，训练启动时不会安装包。补依赖时需要访问对应包索引。
 
 已有LeRobot和模型继续使用；本分支预期LeRobot fork版本为：
 
@@ -65,7 +71,7 @@ https://github.com/Shad0wSAMA/lerobot.git
 8d1745b827e17ffd8cdd258b0f7ff62a41ed86f4
 ```
 
-该commit包含自定义SO夹爪触发控制。依赖版本参考 `requirements-h200.txt`，激活脚本不会修改它们。可手动检查环境：
+该commit包含自定义SO夹爪触发控制。依赖版本参考 `requirements-h200.txt`；LeRobot未安装时，需要先将此fork放在仓库的 `lerobot/` 目录，再执行setup。可手动检查环境：
 
 ```bash
 venv/bin/python -m pip check

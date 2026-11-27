@@ -7,7 +7,7 @@
 - 60项单元测试：原有数据/PI历史工具测试，加上关节顺序、两种模型256×256默认值、原生图像处理器缩放与序列化、SmolVLM方形patch连接层、拒绝SmolVLA隐藏放大回512、旧训练配置覆盖为256、夹爪触发控制器、完整检查点保留、ACT/SmolVLA恢复隔离及显式batch/workers覆盖；新增直接读取原数据、文件逐字节不变、仅缓存JSON、训练统计排除验证集、源数据变化使缓存失效、按任务留出episode、内存统计注入、损坏缓存重建、SmolVLA填充标记不变与旧prepared路径迁移检查。
 - Python源文件编译检查。
 - Git Bash对 `setup_h200.sh`、`train_h200.sh`、`smoke_h200.sh` 的 `bash -n` 语法检查。
-- 现有 `venv` 激活入口的临时目录检查：`source setup_h200.sh` 将激活结果保留在调用shell；环境缺失时返回非零；不创建 `.venv` 或 `.bootstrap`。训练与短测统一使用现有 `venv/bin/python`。
+- 现有 `venv` 激活入口的临时目录检查：`source setup_h200.sh --activate-only` 将激活结果保留在调用shell；环境缺失时返回非零；不创建 `.venv` 或 `.bootstrap`。训练与短测统一使用现有 `venv/bin/python`。依赖安装规划另有2项mock测试：正确CUDA版本和现有LeRobot跳过重装，CPU/缺失CUDA组件走对应wheel索引；没有在本机实际安装H200依赖。
 - 两种模型的服务器训练命令 dry-run，检查默认batch64、workers8、BF16、三任务路径与保存间隔。
 - `git diff --check`。
 - 本机RTX5070Ti Laptop的真实CUDA/BF16检查：ACT和SmolVLA均完成三路256×256编码图像的前向、反向及推理，loss/梯度/动作均有限；动作分别为100×12和40×12。ACT的处理器保存并重新加载后保持256×256；SmolVLA内部编码尺寸保存为256×256，由模型内置缩放保留数据集的图像填充标记。
