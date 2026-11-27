@@ -11,6 +11,22 @@ from scripts.training import main, run_training, train_command, smolvla_encoder_
 
 
 class H200Test(unittest.TestCase):
+    def test_backbone_metadata_checked_separately_from_local_weights(self):
+        from unittest.mock import Mock
+        from scripts.training import check_smolvla_cache
+        loaders = [Mock(), Mock(), Mock()]
+        fake = SimpleNamespace(**dict(zip(('AutoConfig', 'AutoProcessor', 'AutoTokenizer'), loaders)))
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'config.json'
+            config.write_text(json.dumps({'vlm_model_name': 'local/backbone'}))
+            with patch.dict('sys.modules', {'transformers': fake}):
+                check_smolvla_cache(config)
+                for loader in loaders:
+                    loader.from_pretrained.assert_called_once_with('local/backbone', local_files_only=True)
+                loaders[0].from_pretrained.side_effect = OSError('not cached')
+                with self.assertRaisesRegex(ValueError, 'weights are local.*backbone.*missing'):
+                    check_smolvla_cache(config)
+
     def test_checkpoint_check_rejects_hidden_smolvla_upscale(self):
         from scripts.check_resolution import check
         with tempfile.TemporaryDirectory() as directory:

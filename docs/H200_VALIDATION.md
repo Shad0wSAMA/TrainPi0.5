@@ -4,7 +4,7 @@
 
 提交前在当前Windows Python3.12环境进行了：
 
-- 60项单元测试：原有数据/PI历史工具测试，加上关节顺序、两种模型256×256默认值、原生图像处理器缩放与序列化、SmolVLM方形patch连接层、拒绝SmolVLA隐藏放大回512、旧训练配置覆盖为256、夹爪触发控制器、完整检查点保留、ACT/SmolVLA恢复隔离及显式batch/workers覆盖；新增直接读取原数据、文件逐字节不变、仅缓存JSON、训练统计排除验证集、源数据变化使缓存失效、按任务留出episode、内存统计注入、损坏缓存重建、SmolVLA填充标记不变与旧prepared路径迁移检查。
+- 63项单元测试：原有数据/PI历史工具测试，加上关节顺序、两种模型256×256默认值、原生图像处理器缩放与序列化、SmolVLM方形patch连接层、拒绝SmolVLA隐藏放大回512、旧训练配置覆盖为256、夹爪触发控制器、完整检查点保留、ACT/SmolVLA恢复隔离及显式batch/workers覆盖；新增直接读取原数据、文件逐字节不变、仅缓存JSON、训练统计排除验证集、源数据变化使缓存失效、按任务留出episode、内存统计注入、损坏缓存重建、SmolVLA填充标记不变与旧prepared路径迁移检查，以及2项setup依赖规划测试和1项底层模型离线缓存检查测试。
 - Python源文件编译检查。
 - Git Bash对 `setup_h200.sh`、`train_h200.sh`、`smoke_h200.sh` 的 `bash -n` 语法检查。
 - 现有 `venv` 激活入口的临时目录检查：`source setup_h200.sh --activate-only` 将激活结果保留在调用shell；环境缺失时返回非零；不创建 `.venv` 或 `.bootstrap`。训练与短测统一使用现有 `venv/bin/python`。依赖安装规划另有2项mock测试：保留现有torch 2.15.0+cu132和LeRobot，使用约束保护已安装的PyTorch配套组件；缺少PyTorch时报错而不安装。没有在本机实际安装H200依赖。

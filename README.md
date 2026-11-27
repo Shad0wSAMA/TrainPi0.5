@@ -83,6 +83,14 @@ venv/bin/python -m scripts.training download
 venv/bin/python -m scripts.training download-act
 ```
 
+如果 `models/smolvla_base` 已存在，但训练提示离线缓存缺失，通常还缺少它引用的SmolVLM配置、tokenizer或processor。这些文件使用同一个 `HF_HOME` 缓存，不是另一份SmolVLA权重。请在仓库根目录执行：
+
+```bash
+HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 venv/bin/python -m scripts.training download
+```
+
+该命令复用已有SmolVLA文件，并缓存底层SmolVLM元数据，不下载另一套VLM权重。下载与训练必须使用相同的 `HF_HOME`；默认是仓库下 `.cache/huggingface`，如之前使用其他缓存目录，请在下载和训练前统一 `export HF_HOME=/实际缓存目录`。训练入口会提前检查这些文件。若之前失败启动已经创建输出目录但未保存检查点，请指定新的 `--output` 目录重试。
+
 ## 放置数据与检查
 
 保持完整的LeRobot v3目录，不要只复制parquet或视频：

@@ -212,6 +212,23 @@ def download():
         "lerobot": "https://github.com/Shad0wSAMA/lerobot.git@8d1745b827e17ffd8cdd258b0f7ff62a41ed86f4"})
 
 
+def check_smolvla_cache(config_path):
+    """Check backbone metadata separately from the local policy weights."""
+    from transformers import AutoConfig, AutoProcessor, AutoTokenizer
+    model_id = read_json(config_path).get('vlm_model_name', 'HuggingFaceTB/SmolVLM2-500M-Video-Instruct')
+    try:
+        for loader in (AutoConfig, AutoProcessor, AutoTokenizer):
+            loader.from_pretrained(model_id, local_files_only=True)
+    except OSError as error:
+        raise ValueError(
+            f'SmolVLA weights are local, but backbone config/tokenizer/processor files are missing: {model_id}. '
+            f'Current HF_HOME={os.environ.get("HF_HOME")}. '
+            'Before training, run in this same environment: '
+            'HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 venv/bin/python -m scripts.training download. '
+            'This also caches backbone metadata; it does not download separate VLM weights.'
+        ) from error
+
+
 def doctor():
     import importlib.metadata as metadata
     import torch
@@ -312,6 +329,8 @@ def run_training(args, extra):
             raise ValueError(f"Output already exists: {args.output}. Use --resume or a new --output.")
         if args.policy == "smolvla" and not (WEIGHTS / "model.safetensors").exists():
             raise ValueError("Missing SmolVLA weights. Run download first.")
+    if args.policy == 'smolvla':
+        check_smolvla_cache(args.resume.parent / 'config.json' if args.resume else WEIGHTS / 'config.json')
     prepare_one(args.dataset, args.eval_split)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     log_dir = ROOT / "logs" / args.policy / args.output.name
