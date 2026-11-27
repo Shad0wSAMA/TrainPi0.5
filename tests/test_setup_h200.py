@@ -6,10 +6,14 @@ from scripts import setup_h200
 
 class SetupH200Test(unittest.TestCase):
     def test_existing_cuda_and_lerobot_are_not_reinstalled(self):
-        versions = {'torch': '2.10.0+cu128', 'torchvision': '0.25.0+cu128',
+        versions = {'torch': '2.15.0+cu132', 'torchvision': '0.30.0+cu132',
                     'torchcodec': '0.10.0+cpu', 'lerobot': '0.7.1'}
+        captured = []
+        def capture(arguments):
+            from pathlib import Path
+            captured.append(Path(arguments[1]).read_text())
         with patch.object(setup_h200, 'installed_version', side_effect=versions.get), \
-                patch.object(setup_h200, 'install') as install, \
+                patch.object(setup_h200, 'install', side_effect=capture) as install, \
                 patch.object(setup_h200.subprocess, 'run'):
             setup_h200.setup()
         install.assert_called_once()
@@ -19,14 +23,14 @@ class SetupH200Test(unittest.TestCase):
         self.assertFalse(any(arg.startswith(('torch==', 'torchvision==', 'torchcodec==')) for arg in requirements))
         self.assertNotIn('--upgrade', requirements)
         self.assertNotIn('--force-reinstall', requirements)
+        self.assertIn('torch==2.15.0+cu132\n', captured[0])
+        self.assertIn('torchvision==0.30.0+cu132\n', captured[0])
+        self.assertIn('torchcodec==0.10.0+cpu\n', captured[0])
 
-    def test_cpu_torch_is_replaced_with_cuda_wheels(self):
-        versions = {'torch': '2.10.0+cpu', 'torchvision': '0.25.0+cpu', 'lerobot': '0.7.1'}
-        with patch.object(setup_h200, 'installed_version', side_effect=versions.get), \
+    def test_missing_torch_fails_without_installing_it(self):
+        with patch.object(setup_h200, 'installed_version', return_value=None), \
                 patch.object(setup_h200, 'install') as install, \
                 patch.object(setup_h200.subprocess, 'run'):
-            setup_h200.setup()
-        self.assertEqual(install.call_args_list[0].args[0], [
-            'torch==2.10.0+cu128', 'torchvision==0.25.0+cu128',
-            '--index-url', 'https://download.pytorch.org/whl/cu128'])
-        self.assertIn('--no-deps', install.call_args_list[1].args[0])
+            with self.assertRaisesRegex(RuntimeError, 'does not install torch'):
+                setup_h200.setup()
+        install.assert_not_called()

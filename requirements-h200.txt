@@ -1,8 +1,7 @@
 # Existing venv: setup_h200.sh installs only missing or incompatible dependencies.
 -e ./lerobot[training,smolvla]
-torch==2.10.0
-torchvision==0.25.0
-torchcodec==0.10.0
+# Keep the server's existing torch/torchvision/torchaudio/torchcodec versions.
+# The setup script constrains these installed packages to prevent resolver downgrades.
 numpy==2.2.6
 av==15.1.0
 transformers==5.22.2

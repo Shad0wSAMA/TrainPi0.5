@@ -3,6 +3,7 @@ from importlib import metadata
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,13 +20,16 @@ def install(arguments):
 
 
 def setup():
-    # Explicit CUDA index prevents accidentally installing CPU PyTorch on the server.
-    cuda = [('torch', '2.10.0+cu128'), ('torchvision', '0.25.0+cu128')]
-    missing = [f'{name}=={version}' for name, version in cuda if installed_version(name) != version]
-    if missing:
-        install([*missing, '--index-url', 'https://download.pytorch.org/whl/cu128'])
-    if installed_version('torchcodec') not in ('0.10.0', '0.10.0+cpu'):
-        install(['torchcodec==0.10.0', '--index-url', 'https://download.pytorch.org/whl/cpu', '--no-deps'])
+    # Preserve the server's existing PyTorch/CUDA stack, including through pip's
+    # transitive dependency resolver. Conflicts must fail rather than downgrade it.
+    torch_version = installed_version('torch')
+    if torch_version is None:
+        raise RuntimeError('PyTorch must already be installed; setup does not install torch.')
+    protected = {'torch': torch_version}
+    for name in ('torchvision', 'torchaudio', 'torchcodec'):
+        version = installed_version(name)
+        if version is not None:
+            protected[name] = version
 
     requirements = []
     for line in (ROOT / 'requirements-h200.txt').read_text().splitlines():
@@ -47,7 +51,10 @@ def setup():
             requirements.append(line)
     # pip's default behavior keeps already satisfied packages; do not use --upgrade
     # or --force-reinstall. Exact pins intentionally correct incompatible versions.
-    install(requirements)
+    with tempfile.TemporaryDirectory(prefix='h200_constraints_') as directory:
+        constraints = Path(directory) / 'existing_torch.txt'
+        constraints.write_text(''.join(f'{name}=={version}\n' for name, version in protected.items()))
+        install(['--constraint', str(constraints), *requirements])
     subprocess.run([sys.executable, '-m', 'pip', 'check'], cwd=ROOT, check=True)
 
 

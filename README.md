@@ -60,7 +60,7 @@ source setup_h200.sh
 source setup_h200.sh --activate-only
 ```
 
-`setup_h200.sh` 复用现有 `venv`，不创建 `.venv` / `.bootstrap`。默认检查并安装所需依赖：满足版本要求的包保持原样，缺失或版本不匹配的包才安装或调整；已安装的LeRobot不会重复执行editable安装，但会补齐training/smolvla扩展所需依赖。PyTorch固定使用CUDA12.8 wheel，TorchCodec缺失时使用CPU wheel。最后执行 `pip check`，不自动下载Python、LeRobot源码或模型。环境缺失时直接报错。
+`setup_h200.sh` 复用现有 `venv`，不创建 `.venv` / `.bootstrap`。默认检查并安装所需依赖：满足版本要求的包保持原样，缺失或版本不匹配的包才安装或调整；已安装的LeRobot不会重复执行editable安装，但会补齐training/smolvla扩展所需依赖。不会安装或更换PyTorch，保留服务器现有的 `2.15.0+cu132`（也支持保留其他已安装版本）；同时锁住已安装的torchvision、torchaudio、torchcodec版本，避免补装其他包时通过间接依赖降级。依赖发生冲突时会报错，不会替换这些已安装组件。最后执行 `pip check`，不自动下载Python、LeRobot源码或模型。环境或PyTorch缺失时直接报错。
 
 需要激活当前终端时使用 `source setup_h200.sh`；`bash setup_h200.sh` 同样能安装依赖，但环境激活只在子进程生效。`train_h200.sh` 和 `smoke_h200.sh` 使用 `--activate-only`，训练启动时不会安装包。补依赖时需要访问对应包索引。
 
