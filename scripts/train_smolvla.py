@@ -44,12 +44,13 @@ def main():
     def processors_with_resize(*args, **kwargs):
         preprocessor, postprocessor = original_processors(*args, **kwargs)
         config = kwargs.get("policy_cfg") or (args[0] if args else None)
-        size = os.environ.get("ACT_IMAGE_SIZE")
-        if config is not None and config.type == "act" and size:
+        size = os.environ.get("POLICY_IMAGE_SIZE") or os.environ.get("ACT_IMAGE_SIZE")
+        if config is not None and config.type in ("act", "smolvla") and size:
             from scripts.act_resolution import add_act_resize
             height, width = map(int, size.split(","))
             preprocessor = add_act_resize(preprocessor, height, width)
-            print(f"ACT images resized to {width}x{height} before normalization (saved in processor).", flush=True)
+            encoder = f"; encoder pads to {config.resize_imgs_with_padding}" if config.type == "smolvla" else ""
+            print(f"{config.type} images resized to {width}x{height} before normalization{encoder} (saved in checkpoint).", flush=True)
         return preprocessor, postprocessor
     def update_with_metrics(*args, **kwargs):
         started = time.perf_counter()

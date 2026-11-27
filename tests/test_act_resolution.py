@@ -36,7 +36,7 @@ class ACTResolutionTest(unittest.TestCase):
         output = pipeline(batch)
         for k in ('head','left_wrist','right_wrist'):
             key = f'observation.images.{k}'
-            self.assertEqual(tuple(output[key].shape),(1,3,240,320))
+            self.assertEqual(tuple(output[key].shape),(1,3,256,256))
             self.assertTrue(torch.allclose(output[key],torch.full_like(output[key],-.5),atol=1e-5))
         self.assertTrue(torch.equal(output['action'],batch['action']))
         with tempfile.TemporaryDirectory() as directory:

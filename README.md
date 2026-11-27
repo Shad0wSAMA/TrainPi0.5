@@ -90,7 +90,7 @@ bash train_h200.sh all all
 | chunk / 执行步数 | 40 / 10 | 100 / 10 |
 | 随机种子 | 1126 | 1126 |
 | 相机 | head、left_wrist、right_wrist | 同左 |
-| 图像预处理 | 基座512×512等比补边；相机顺序固定 | 默认640×480，可改320×240 |
+| 图像预处理 | 三路图像统一缩放256×256；编码器256×256；相机顺序固定 | 三路图像统一缩放256×256 |
 
 这些是H200的起始配置，并非已在你的服务器测得的最优值。batch64显存或CPU吞吐不合适时可调整；首先完成短测，再长跑。H200显存充足不表示视频解码和CPU一定足够快。
 
@@ -98,8 +98,10 @@ bash train_h200.sh all all
 
 ```bash
 BATCH_SIZE=32 WORKERS=8 SAVE_FREQ=2000 STEPS=30000 bash train_h200.sh smolvla all
-# ACT低分辨率：缩放保存在模型原生处理器里，部署自动一致
-ACT_IMAGE_WIDTH=320 ACT_IMAGE_HEIGHT=240 bash train_h200.sh act all
+# 两种模型默认256×256，缩放保存在模型原生处理器里，部署自动一致
+bash train_h200.sh all all
+# 显式指定两种模型的尺寸（也会应用于已有检查点的续训）
+IMAGE_WIDTH=256 IMAGE_HEIGHT=256 bash train_h200.sh all all
 # 原始分辨率对照
 ACT_IMAGE_WIDTH=640 ACT_IMAGE_HEIGHT=480 bash train_h200.sh act bin
 # CPU TorchCodec可选，默认PyAV作为已验证路径
@@ -110,7 +112,25 @@ BATCH_SIZE=16 bash train_h200.sh smolvla bin --full-finetune
 
 SmolVLA默认加载基座全部权重、冻结VLM并训练action expert/状态投影。`load_vlm_weights=false` 是避免重复加载VLM基座，完整SmolVLA权重仍从 `models/smolvla_base/model.safetensors` 加载。ACT是独立初始化的transformer与ImageNet ResNet18，不加载SmolVLA。
 
-ACT缩放发生在ImageNet归一化之前，使用原生 `image_crop_resize_processor`，随 `policy_preprocessor.json` 保存；不用重新压缩视频。输入接口仍接受原始三路图像。320×240节省模型计算和显存，但须验证小物体与抓取接触细节。该选项不改变SmolVLA处理。
+两种模型都在归一化之前使用原生 `image_crop_resize_processor`，将三路图像直接缩放到256×256，配置随 `policy_preprocessor.json` 保存；不用重新压缩视频。输入接口仍接受原始三路图像，训练和推理保持一致。此处采用直接缩放（4:3变为正方形），不裁切画面。低分辨率会减少模型计算和显存，但须验证小物体与抓取接触细节。
+
+SmolVLA还将 `policy.resize_imgs_with_padding` 保存为 `[256,256]`，避免在模型内部放大回原基座的512×512。其视觉连接层要求方形patch网格且每边是64的倍数；256满足约束，无需额外补边。自定义非方形尺寸时会先按指定尺寸缩放，再补边到满足约束的方形编码尺寸。共用环境变量为 `IMAGE_WIDTH` / `IMAGE_HEIGHT`；`ACT_IMAGE_WIDTH` / `ACT_IMAGE_HEIGHT` 和 `SMOLVLA_IMAGE_WIDTH` / `SMOLVLA_IMAGE_HEIGHT` 可分别覆盖对应模型。
+
+若服务器已经在训练旧分辨率，更新文件不会改变正在运行的进程。先等待完整检查点并停止训练，然后执行：
+
+```bash
+git pull --ff-only origin codex/h200-act-smolvla
+# 末尾显式参数优先于环境变量，避免旧的尺寸变量覆盖新默认值
+bash train_h200.sh act all --image-width 256 --image-height 256
+bash train_h200.sh smolvla all --image-width 256 --image-height 256
+```
+
+旧检查点的权重和优化器可继续恢复；缩放处理器会替换为256×256，SmolVLA内部编码尺寸也会覆盖为256×256。更新后新保存的检查点才包含新配置；旧模型不会因git pull自动改变。可检查保存结果：
+
+```bash
+.venv/bin/python -m scripts.check_resolution --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model
+.venv/bin/python -m scripts.check_resolution --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model
+```
 
 ## 续训、保存和监控
 

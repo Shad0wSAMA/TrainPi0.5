@@ -13,10 +13,16 @@ export HF_HOME="${HF_HOME:-$PWD/.cache/huggingface}"
 export TORCH_HOME="${TORCH_HOME:-$PWD/.cache/torch}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export TOKENIZERS_PARALLELISM=false
-common=(--steps "${STEPS:-20000}" --batch-size "${BATCH_SIZE:-64}" --workers "${WORKERS:-8}" --save-freq "${SAVE_FREQ:-5000}" --image-width "${ACT_IMAGE_WIDTH:-640}" --image-height "${ACT_IMAGE_HEIGHT:-480}" --video-backend "${VIDEO_BACKEND:-pyav}")
+common=(--steps "${STEPS:-20000}" --batch-size "${BATCH_SIZE:-64}" --workers "${WORKERS:-8}" --save-freq "${SAVE_FREQ:-5000}" --video-backend "${VIDEO_BACKEND:-pyav}")
 if [[ "$task" == all ]]; then action=(train-all); else action=(train --task "$task"); fi
 policies=("$policy")
 if [[ "$policy" == all ]]; then policies=(smolvla act); fi
 for selected in "${policies[@]}"; do
-  "$python_cmd" -m scripts.training "${action[@]}" --policy "$selected" "${common[@]}" "$@"
+  width="${IMAGE_WIDTH:-256}"; height="${IMAGE_HEIGHT:-256}"
+  if [[ "$selected" == act ]]; then
+    width="${ACT_IMAGE_WIDTH:-$width}"; height="${ACT_IMAGE_HEIGHT:-$height}"
+  else
+    width="${SMOLVLA_IMAGE_WIDTH:-$width}"; height="${SMOLVLA_IMAGE_HEIGHT:-$height}"
+  fi
+  "$python_cmd" -m scripts.training "${action[@]}" --policy "$selected" "${common[@]}" --image-width "$width" --image-height "$height" "$@"
 done

@@ -25,6 +25,13 @@ SMOL_INPUT_FEATURES = {"observation.state": {"type": "STATE", "shape": [12]},
     **{key: {"type": "VISUAL", "shape": [3, 480, 640]} for key in CAMERAS.values()}}
 
 
+def smolvla_encoder_size(args):
+    # SmolVLM's pixel shuffle expects a square patch grid divisible by scale_factor=4.
+    # The pinned backbone has 16-pixel patches, so the square side must be a multiple of 64.
+    side = math.ceil(max(getattr(args, "image_width", 256), getattr(args, "image_height", 256)) / 64) * 64
+    return [side, side]
+
+
 def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
@@ -213,6 +220,8 @@ def train_command(args):
                                          ("accumulation", "accelerator.gradient_accumulation.steps", "accumulation_explicit")):
             if getattr(args, explicit, False):
                 command.append(f"--{flag}={getattr(args, argument)}")
+        if getattr(args, "policy", "smolvla") == "smolvla":
+            command.append(f"--policy.resize_imgs_with_padding={json.dumps(smolvla_encoder_size(args), separators=(',', ':'))}")
         return command
     if getattr(args, "policy", "smolvla") == "act":
         return act_train_command(args)
@@ -223,6 +232,7 @@ def train_command(args):
         f"--policy.path={WEIGHTS.resolve()}",
         f"--policy.input_features={json.dumps(SMOL_INPUT_FEATURES, separators=(',', ':'))}", "--policy.output_features=null",
         "--policy.load_vlm_weights=false",
+        f"--policy.resize_imgs_with_padding={json.dumps(smolvla_encoder_size(args), separators=(',', ':'))}",
         "--policy.device=cuda", f"--policy.freeze_vision_encoder={str(not getattr(args, 'full_finetune', False)).lower()}", f"--policy.train_expert_only={str(not getattr(args, 'full_finetune', False)).lower()}",
         f"--policy.chunk_size={args.chunk_size}", f"--policy.n_action_steps={min(10,args.chunk_size)}",
         "--policy.push_to_hub=false", "--policy.compile_model=false",
@@ -284,11 +294,11 @@ def run_training(args, extra):
     log_dir = ROOT / "logs" / args.policy / args.output.name
     log_dir.mkdir(parents=True, exist_ok=True)
     os.environ["SMOLVLA_METRICS_PATH"] = str(log_dir / f"metrics_{stamp}.jsonl")
-    if args.policy == "act":
-        os.environ["ACT_IMAGE_SIZE"] = f"{args.image_height},{args.image_width}"
+    os.environ["POLICY_IMAGE_SIZE"] = f"{args.image_height},{args.image_width}"
     os.environ["HF_HUB_OFFLINE"] = "1"
     write_json(log_dir / f"command_{stamp}.json", {"command": command,
-        "act_image_size": [args.image_height, args.image_width] if args.policy == "act" else None})
+        "input_image_size": [args.image_height, args.image_width],
+        "smolvla_encoder_size": smolvla_encoder_size(args) if args.policy == "smolvla" else None})
     with (log_dir / f"train_{stamp}.log").open("w", encoding="utf-8") as log:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    encoding="utf-8", errors="replace", env=os.environ.copy())
@@ -323,8 +333,8 @@ def main():
     parser.add_argument("--eval-split", type=float, default=.1)
     parser.add_argument("--chunk-size", type=int)
     parser.add_argument("--batch-size", type=int)
-    parser.add_argument("--image-width", type=int, default=640, help="ACT only: resize before normalization")
-    parser.add_argument("--image-height", type=int, default=480, help="ACT only: resize before normalization")
+    parser.add_argument("--image-width", type=int, default=256, help="Both policies: resize before normalization")
+    parser.add_argument("--image-height", type=int, default=256, help="Both policies: resize before normalization")
     parser.add_argument("--lr", type=float)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--full-finetune", action="store_true", help="SmolVLA only: unfreeze VLM (use a smaller batch)")

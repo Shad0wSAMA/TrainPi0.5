@@ -7,10 +7,46 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.training import main, run_training, train_command
+from scripts.training import main, run_training, train_command, smolvla_encoder_size
 
 
 class H200Test(unittest.TestCase):
+    def test_checkpoint_check_rejects_hidden_smolvla_upscale(self):
+        from scripts.check_resolution import check
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            (root/'policy_preprocessor.json').write_text(json.dumps({'steps':[{'registry_name':'image_crop_resize_processor','config':{'resize_size':[256,256]}}]}))
+            (root/'config.json').write_text(json.dumps({'type':'smolvla','resize_imgs_with_padding':[512,512]}))
+            with self.assertRaisesRegex(ValueError,'encoder resize'):
+                check(root)
+            (root/'config.json').write_text(json.dumps({'type':'smolvla','resize_imgs_with_padding':[256,256]}))
+            self.assertEqual(check(root)['encoder_size'],[256,256])
+
+    def test_checkpoint_config_accepts_smolvla_resize_override(self):
+        from lerobot.configs.default import DatasetConfig
+        from lerobot.configs.train import TrainPipelineConfig
+        from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
+        with tempfile.TemporaryDirectory() as directory:
+            cfg=TrainPipelineConfig(dataset=DatasetConfig(repo_id='local/test'),policy=SmolVLAConfig(device='cpu'))
+            cfg.save_pretrained(directory)
+            restored=TrainPipelineConfig.from_pretrained(directory,cli_args=['--policy.resize_imgs_with_padding=[256,256]'])
+            self.assertEqual(restored.policy.resize_imgs_with_padding,(256,256))
+
+    def test_both_models_default_to_256x256(self):
+        for policy in ('act','smolvla'):
+            with patch('sys.argv',['training','train','--policy',policy,'--task','bin','--dry-run']), patch('scripts.training.run_training') as run:
+                main()
+            args=run.call_args.args[0]
+            self.assertEqual((args.image_width,args.image_height),(256,256))
+
+    def test_smolvla_square_encoder_override_includes_resume(self):
+        args=SimpleNamespace(resume=Path('train_config.json'),policy='smolvla',steps=20000,save_freq=5000,
+                             image_width=256,image_height=256)
+        self.assertEqual(smolvla_encoder_size(args),[256,256])
+        self.assertIn('--policy.resize_imgs_with_padding=[256,256]',train_command(args))
+        args.image_width=352
+        self.assertEqual(smolvla_encoder_size(args),[384,384])
+
     def test_h200_defaults_and_independent_act_entry(self):
         output = io.StringIO()
         with patch('sys.argv',['training','train','--policy','act','--task','bin','--dry-run']), contextlib.redirect_stdout(output):
