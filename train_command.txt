@@ -1,30 +1,6 @@
-# 当前数据集：双臂 SO101，头部/左腕/右腕三路相机，12 维状态与动作。
-# 数据已解压，基座权重已下载，HF 已登录。
-cd /opt/NeMo/TrainPi0.5
-source venv/bin/activate
-
-# 正式训练：RTC 开启，max_delay=15，action chunk=40。
-# 每 2000 步保存一次，只保留最新的检查点。
-python -m scripts.pipeline train \
-  --dataset datasets/recording_dual_so101_3_task \
-  --weights models/pi05_base \
-  --output outputs/pi05_dual_so101_3_task \
-  --steps 20000 \
-  --batch-size 16 \
-  --workers 4 \
-  --log-freq 100 \
-  --save-freq 2000 \
-  --chunk-size 40 \
-  --rtc-max-delay 15
-
-# 中断后续训：已有 last 检查点时，取消下方命令的注释并单独运行。
-# --steps 是训练结束时的总步数，须大于检查点已完成的步数。
-# 数据集、输出目录、模型结构及策略设置沿用检查点配置。
-# python -m scripts.train_latest \
-#   --config_path=outputs/pi05_dual_so101_3_task/checkpoints/last/pretrained_model/train_config.json \
-#   --resume=true \
-#   --steps=20000 \
-#   --batch_size=16 \
-#   --num_workers=4 \
-#   --log_freq=100 \
-#   --save_freq=2000
+# H200 Bash：三个独立ACT模型
+bash train_h200.sh act all
+# 单任务：bash train_h200.sh act bin
+# 环境配置：bash setup_h200.sh
+# 六模型GPU短测：bash smoke_h200.sh
+# 详细参数与断点续训见 README.md

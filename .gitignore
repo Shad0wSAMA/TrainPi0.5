@@ -22,4 +22,9 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 .ipynb_checkpoints/
+/.bootstrap/
+/.worktrees/
+/reports/train_queue*.json
+/requirements-h200-installed.txt
+/h200-test-results.txt
 

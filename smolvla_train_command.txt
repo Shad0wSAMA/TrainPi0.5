@@ -1,32 +1,5 @@
-# SmolVLA 微调：与 PI0.5 使用同一份 v3 LeRobot 数据集，但输出到独立目录。
-# 首次运行前：在 lerobot/ 中安装 SmolVLA 依赖：
-#   pip install -e ".[training,smolvla]"
-# 然后下载基座模型：
-#   python -m scripts.pipeline download-smolvla
-cd /opt/NeMo/TrainPi0.5
-source venv/bin/activate
-
-# 正式训练：默认冻结视觉编码器，仅训练 action expert；每 2000 步保存最新检查点。
-python -m scripts.pipeline train-smolvla \
-  --dataset datasets/recording_dual_so101_3_task \
-  --output outputs/smolvla_dual_so101_3_task \
-  --steps 20000 \
-  --batch-size 16 \
-  --workers 4 \
-  --log-freq 100 \
-  --save-freq 2000 \
-  --chunk-size 40
-
-# 显存足够时可追加 --full-finetune，以同时训练视觉语言主干。
-
-# 中断后续训：已有 last 检查点时，取消下方命令的注释并单独运行。
-# --steps 是训练结束时的总步数，须大于检查点已完成的步数。
-# 数据集、输出目录、模型结构及策略设置沿用检查点配置。
-# python -m scripts.train_smolvla \
-#   --config_path=outputs/smolvla_dual_so101_3_task/checkpoints/last/pretrained_model/train_config.json \
-#   --resume=true \
-#   --steps=20000 \
-#   --batch_size=16 \
-#   --num_workers=4 \
-#   --log_freq=100 \
-#   --save_freq=2000
+# H200 Bash：三个独立SmolVLA模型
+bash train_h200.sh smolvla all
+# 单任务：bash train_h200.sh smolvla bin
+# 六模型队列：bash train_h200.sh all all
+# 详细安装、数据准备、短测和续训见 README.md

@@ -1,144 +1,164 @@
-# 单卡 H200 微调 π₀.₅
+# H200：ACT / SmolVLA 三任务独立训练
 
-这个仓库提供本地数据检查、LeRobot v2.1 → v3.0 转换、基座权重下载和训练启动脚本。实际模型、数据加载与优化器由固定版本的 [LeRobot v0.6.1](https://github.com/huggingface/lerobot/releases/tag/v0.6.1) 提供，避免复制并维护一套会过时的训练实现。
+本分支 `codex/h200-act-smolvla` 面向单卡 NVIDIA H200 的 Linux 服务器。使用 `datasets/data_1126` 中的 bin、box、light，分别训练三个ACT和三个SmolVLA；任务之间、模型系列之间均不共享训练状态。Windows版本保留在另一个分支和工作目录。
 
-训练步骤、默认参数及 π₀.₅ 训练注意事项见[训练流程指南](docs/training_guide.md)。同一份已转换的数据也可训练 SmolVLA：先在 `lerobot/` 执行 `pip install -e ".[training,smolvla]"`，再运行 `python -m scripts.pipeline download-smolvla`；完整启动命令见 [smolvla_train_command.txt](smolvla_train_command.txt)。SmolVLA 与 π₀.₅ 必须使用不同的输出目录。
+## 从克隆到启动
 
-## 数据格式
-
-脚本默认读取 `datasets/Lerobot_1028_12_dim/`。当前样本元数据：75 个 episode、41,952 帧、30 FPS、两个任务；`observation.images.head` 和 `observation.images.wrist` 两路 480×640 AV1 视频；`observation.state` 与 `action` 均为 12 维 float32。末尾 6 维名为 `padding_6` 至 `padding_11`，统计值全为零。数据是**绝对关节位置**；当前脚本默认直接学习绝对动作。`meta/stats.json` 已包含绝对动作量化归一化需要的 `q01/q99`。如需试验相对动作，必须先为相对动作重算统计值，详见[训练流程指南](docs/training_guide.md#相对动作是否更适合这份数据)。标签文件 `labels/task_success.csv` 不参与 LeRobot 的行为克隆训练。
-
-本仓库忽略 `datasets/`、`lerobot/`、`models/`、`outputs/` 等目录。解压数据和下载模型后，`git status` 不会把这些大文件列为待提交内容。
-
-## Ubuntu 24.04 服务器：从克隆到训练
-
-以下命令在 Bash 中运行。服务器需要一张可由 `nvidia-smi` 识别的 H200、足够的磁盘空间，以及能访问 GitHub 和 Hugging Face 的网络。模型权重、转换中间目录和原始备份会同时占空间；先用 `df -h` 检查剩余空间。
-
-### 1. 克隆仓库与放置数据
+建议新建服务器目录，避免复用之前PI0.5的虚拟环境和LeRobot checkout。
 
 ```bash
-git clone <你的仓库 URL> TrainPi0.5
-cd TrainPi0.5
-mkdir -p datasets
-# 将压缩包解压后，确保下面的路径存在：
-test -f datasets/Lerobot_1028_12_dim/meta/info.json
-test -d datasets/Lerobot_1028_12_dim/data
-test -d datasets/Lerobot_1028_12_dim/videos
+git clone --branch codex/h200-act-smolvla https://github.com/Shad0wSAMA/TrainPi0.5.git TrainACTSmolH200
+cd TrainACTSmolH200
+# Ubuntu系统如缺少这些组件，先安装；训练脚本不会自动执行sudo：
+sudo apt-get update
+sudo apt-get install -y python3-venv git ffmpeg tmux
+bash setup_h200.sh
 ```
 
-如果压缩包多包了一层目录，移动**整个** `Lerobot_1028_12_dim` 文件夹到 `datasets/` 下，不要拆散 `meta/`、`data/` 和 `videos/`。可先运行 `python -m scripts.pipeline inspect`；它只使用 Python 标准库，能查缺失的 episode 文件。
+安装脚本使用独立 `.venv`，Python3.12、PyTorch2.10.0/CUDA12.8、torchvision0.25.0、CPU TorchCodec0.10.0、PyAV15.1.0，安装当前用户的LeRobot fork：
 
-### 2. 安装环境
+```text
+https://github.com/Shad0wSAMA/lerobot.git
+8d1745b827e17ffd8cdd258b0f7ff62a41ed86f4
+```
 
-以下按 root 用户、服务器已预装 Python 3、Git 和编译工具编写。用系统 Python 建立虚拟环境；确认 PyTorch/CUDA 与 FFmpeg 兼容。
+该commit包含自定义SO夹爪触发控制。已有LeRobot目录如果commit不匹配，安装器会停止，不覆盖源码。安装不包含PI0.5依赖，也不需要PaliGemma许可。驱动须能运行CUDA12.8 wheel；`doctor` 会实际执行CUDA运算并检查BF16。服务器实际安装版本写入 `requirements-h200-installed.txt`，模型revision写入 `reports/model_sources.json`。
+
+## 放置数据与检查
+
+保持完整的LeRobot v3目录，不要只复制parquet或视频：
+
+```text
+datasets/data_1126/
+  recording_dual_so101_bin/{meta,data,videos}
+  recording_dual_so101_box/{meta,data,videos}
+  recording_dual_so101_light/{meta,data,videos}
+```
+
+| 任务 | episodes | 帧数 |
+| --- | ---: | ---: |
+| bin | 100 | 40,093 |
+| box | 100 | 44,757 |
+| light | 100 | 23,762 |
 
 ```bash
-apt update
-apt install -y zip unzip ffmpeg
-python3 -m venv venv
-source venv/bin/activate
-
-git clone --branch v0.6.1 --depth 1 https://github.com/huggingface/lerobot.git lerobot
-cd lerobot
-env -u PIP_CONSTRAINT -u PIP_BUILD_CONSTRAINT \
-    python -m pip install -e '.[training,pi]'
-cd ..
-python -c 'import torch, lerobot; print("torch", torch.__version__, "CUDA", torch.version.cuda); print("GPU", torch.cuda.get_device_name(0))'
-ffmpeg -version
+.venv/bin/python -m scripts.training audit
+.venv/bin/python -m scripts.training prepare
+.venv/bin/python -m unittest discover -s tests -v
+bash smoke_h200.sh
 ```
 
-如果最后一行 Python 检测提示 CUDA 不可用，先检查 `nvidia-smi` 和 PyTorch 安装；不要启动训练。H200 支持 bfloat16。若 LeRobot 安装过程中 PyTorch wheel 与驱动不匹配，参照上述官方安装页的 CUDA wheel 段落选合适版本。
+`prepare` 为三个任务分别创建 `datasets/prepared_data1126/{bin,box,light}`，不合并任务，不修改原始数据，不重编码视频。检查全局连续index、episode范围、缺失文件、NaN/Inf、12维关节顺序、三路480×640视频及夹爪范围。每任务最后10个完整episode留作验证，前90个用于训练，归一化统计只用训练集。准备目录保存来源指纹；源数据变化或中间结果不完整时拒绝覆盖，请选择新的 `--dataset`。
 
-### 3. 登录 Hugging Face 并下载权重
+`smoke_h200.sh` 对六个模型各跑4步GPU训练、验证和完整保存，再分别对两种模型验证4→8步续训和4样本离线推理。短测输出独立于正式训练，正式训练从各自初始模型开始。脚本失败即停止，不继续长跑。
 
-先在浏览器打开 [PaliGemma tokenizer 页面](https://huggingface.co/google/paligemma-3b-pt-224)，接受许可；使用拥有该许可的账号登录。π₀.₅ 训练时会从这个 gated repo 读取 tokenizer，仅下载 `lerobot/pi05_base` 权重还不够。[官方 π₀.₅ 指南](https://huggingface.co/docs/lerobot/v0.6.1/pi05)也列出此要求。
+## 正式训练
 
 ```bash
-hf auth login
-python -m scripts.pipeline download
-test -f models/pi05_base/config.json
+# 三个SmolVLA，依次训练
+bash train_h200.sh smolvla all
+# 三个ACT，依次训练
+bash train_h200.sh act all
+# 六模型完整队列：先SmolVLA，再ACT
+bash train_h200.sh all all
+# 只训练ACT bin
+bash train_h200.sh act bin
 ```
 
-权重保存在仓库内被忽略的 `models/pi05_base/`。如服务器只允许预先下载模型文件，还须缓存上述 gated tokenizer；登录后正常训练会自动下载。
-
-### 4. 检查并转换数据
+推荐在tmux中执行，SSH断开后继续运行：
 
 ```bash
-python -m scripts.pipeline inspect
-python -m scripts.pipeline convert
-python -m scripts.pipeline inspect
+tmux new -s act-smol
+bash train_h200.sh all all
+# Ctrl+B，然后D退出会话；tmux attach -t act-smol重新连接。
 ```
 
-LeRobot v0.6.1 的转换器会将 `datasets/Lerobot_1028_12_dim/` 原位置替换为 v3.0，并保留 `datasets/Lerobot_1028_12_dim_old/` 原始 v2.1 备份。脚本强制 `--push-to-hub=false`，不会上传数据。转换后，脚本还会删除 Parquet 中不在 `meta/info.json` 声明的旧字段 `next_reward`、`next_done`；每个修改过的 Parquet 文件都会留下 `.before_schema_fix` 备份。**转换可能需要较长时间和额外磁盘空间**，尤其因为视频要拼接。转换中断时先检查 `_old`、`_v30` 目录及 `meta/info.json`，不要盲目删除备份。转换成功后再次运行会跳过。
+| 参数 | SmolVLA | ACT |
+| --- | --- | --- |
+| 每任务总步数 | 20,000 | 20,000 |
+| batch size | 64 | 64 |
+| DataLoader workers | 8 | 8 |
+| 梯度累积 | 1 | 1 |
+| 精度 | BF16 | BF16 |
+| 保存间隔 | 5,000步 | 5,000步 |
+| 检查点保留 | 最新1个完整检查点 | 最新1个完整检查点 |
+| 日志汇总 | 20步 | 20步 |
+| 验证 | 每1,000步，最多96样本 | 每1,000步，最多96样本 |
+| 优化器 / 学习率 | AdamW / 1e-4 | AdamW / 1e-5 |
+| 学习率调度 | warmup1,000步，余弦衰减至2.5e-6 | 固定学习率 |
+| 梯度裁剪 | 范数10 | 范数10 |
+| chunk / 执行步数 | 40 / 10 | 100 / 10 |
+| 随机种子 | 1126 | 1126 |
+| 相机 | head、left_wrist、right_wrist | 同左 |
+| 图像预处理 | 基座512×512等比补边；相机顺序固定 | 默认640×480，可改320×240 |
 
-当前脚本会在转换后恢复原始 v2.1 数据的全局 `q01/q99`，避免 LeRobot 转换器按 episode 平均分位数改变 π₀.₅ 的归一化范围。服务器上已转换的数据只需运行 `python -m scripts.pipeline fix-stats`，然后从基座模型开始训练到新的输出目录；旧检查点不能靠重新评估获得这项修复。详细说明见[训练流程指南](docs/training_guide.md)。
+这些是H200的起始配置，并非已在你的服务器测得的最优值。batch64显存或CPU吞吐不合适时可调整；首先完成短测，再长跑。H200显存充足不表示视频解码和CPU一定足够快。
 
-如果此前已运行旧版脚本，数据已是 v3.0，但训练报 `CastError: column names don't match`，请在更新本仓库后运行：
+环境变量可调整启动参数，也可在命令末尾追加Python入口参数（后出现的参数优先）：
 
 ```bash
-python -m scripts.pipeline repair
-python -m scripts.pipeline inspect
+BATCH_SIZE=32 WORKERS=8 SAVE_FREQ=2000 STEPS=30000 bash train_h200.sh smolvla all
+# ACT低分辨率：缩放保存在模型原生处理器里，部署自动一致
+ACT_IMAGE_WIDTH=320 ACT_IMAGE_HEIGHT=240 bash train_h200.sh act all
+# 原始分辨率对照
+ACT_IMAGE_WIDTH=640 ACT_IMAGE_HEIGHT=480 bash train_h200.sh act bin
+# CPU TorchCodec可选，默认PyAV作为已验证路径
+VIDEO_BACKEND=torchcodec bash train_h200.sh act all
+# SmolVLA全量微调，先用较小batch短测
+BATCH_SIZE=16 bash train_h200.sh smolvla bin --full-finetune
 ```
 
-`repair` 只处理 `next_reward`、`next_done` 这两个多余字段，不会再次转换视频或上传数据。若出现其他未声明字段，它会停止并报告列名。
+SmolVLA默认加载基座全部权重、冻结VLM并训练action expert/状态投影。`load_vlm_weights=false` 是避免重复加载VLM基座，完整SmolVLA权重仍从 `models/smolvla_base/model.safetensors` 加载。ACT是独立初始化的transformer与ImageNet ResNet18，不加载SmolVLA。
 
-原始数据每个 episode 的 `index` 都从 0 开始；v3 读取器要求它是全局连续索引，否则未来动作窗口会被错误裁到 episode 第一帧。现在 `convert` 会自动修复转换结果的 `index`，并留下 `.before_index_fix` 备份。已经转换的数据请运行：
+ACT缩放发生在ImageNet归一化之前，使用原生 `image_crop_resize_processor`，随 `policy_preprocessor.json` 保存；不用重新压缩视频。输入接口仍接受原始三路图像。320×240节省模型计算和显存，但须验证小物体与抓取接触细节。该选项不改变SmolVLA处理。
+
+## 续训、保存和监控
 
 ```bash
-python -m scripts.pipeline fix-indices --dry-run
-python -m scripts.pipeline fix-indices
-python -m scripts.pipeline inspect
+# 完整队列重新启动：已达到目标步数的任务跳过，有检查点的任务自动恢复
+bash train_h200.sh all all
+# 单个ACT从最新完整检查点恢复；保留总目标20,000步
+.venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --steps 20000 --save-freq 5000
+# 单个SmolVLA恢复
+.venv/bin/python -m scripts.training train --policy smolvla --resume outputs/smolvla_data1126/bin --steps 20000 --save-freq 5000
+# 恢复时明确更改batch/加载进程；采样器按原checkpoint消耗量恢复位置
+.venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --steps 20000 --batch-size 32 --workers 8
+.venv/bin/python -m scripts.training status --policy act
+.venv/bin/python -m scripts.training status --policy smolvla
+watch -n 1 nvidia-smi
 ```
 
-修复只改 `index`，保留 episode 内的 `frame_index`、动作、时间戳和视频。`inspect` 和 `train` 会拒绝错误索引。已经用错误索引训练的模型需要从基座权重重新训练，使用新的输出目录。
+`steps` 是结束时总micro-step，不是额外训练步数；从1,000恢复到20,000还有19,000步。accumulation=1时每步更新一次，设为4后每4个micro-step才更新一次。切换batch/累积会改变训练方案与精确重现性。显式指定的模型类型与checkpoint不一致时拒绝恢复，防止把SmolVLA误当ACT。
 
-### 5. 启动训练
+输出为 `outputs/{act,smolvla}_data1126/{bin,box,light}`。每次保存包含模型、原生预处理/反归一化、优化器、scheduler和RNG。`checkpoints/latest.json` 原子指向最新完整结果；新检查点完整保存后删除更旧结果，因此保存时会短暂占两份空间。save-freq数值越大，保存越少；最终步仍保存。
 
-建议先跑 2 步验证完整链路，再正式训练。预检只检查文件和元数据；真正的视频解码、tokenizer 和 CUDA 路径由这次短跑验证。
+原始命令和逐步JSONL指标、完整终端日志保存在 `logs/{policy}/{task}`，不提前创建LeRobot输出目录。失败日志保留。中断恢复只能回到最后完整检查点；尚无检查点的失败输出目录请保留并改用新的 `--output`。离线训练不上传数据或模型，Trackio关闭，下载完成后设置HF离线模式运行。
+
+ACT训练loss是L1+10×KL，验证采用推理模式，量级不可与训练总loss直接比较。SmolVLA验证目标也不能单独代表实机抓取成功率。
+
+## 速度测试与离线评估
 
 ```bash
-python -m scripts.pipeline train --steps 2 --batch-size 1 --workers 0 --output outputs/smoke
-python -m scripts.pipeline train --steps 30000 --batch-size 8 --workers 4 --output outputs/pi05_vial
+# 32/4、64/8、64/16三组batch/workers短测速，不保存模型
+.venv/bin/python -m scripts.training benchmark --policy act --task bin
+.venv/bin/python -m scripts.training benchmark --policy smolvla --task bin
+# 物理单位关节MAE、夹爪触发准确率，使用留出episode
+.venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model --samples 64
+.venv/bin/python -m scripts.evaluate --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model --samples 64
 ```
 
-默认设置：加载 `lerobot/pi05_base` 的**权重**并按本地数据构造输入特征；两路相机、12 维状态/动作、50 步 action chunk、执行 10 步；bfloat16、梯度检查点、冻结视觉语言模型并训练 action expert。训练采样使用 LeRobot 原生规则：当动作块越过 episode 末尾时，用该 episode 的最后一帧动作补齐。可用 `--chunk-size` 调整预测长度，例如 `--chunk-size 30`；执行步数最多为 10，预测长度小于 10 时与预测长度相同。默认单卡 batch size 8，偏向稳定启动；若显存充裕可提高到 16/32，并用 `nvidia-smi` 观察峰值。训练步数、batch size 和 worker 数均可通过脚本参数调整。更完整但显存需求更高的微调可添加 `--full-finetune`；建议先降低 batch size。其他未封装的 LeRobot 参数可附加在命令末尾。
+测速报告写入 `reports/benchmark_{policy}.json`；JSONL记录数据等待、预处理、GPU更新耗时和峰值显存。先判断瓶颈再增大workers或改视频编码，不以文件大小推断训练速度。
 
-日志默认每 20 步输出一次，检查点默认每 2000 步保存一次。新检查点写完并更新 `checkpoints/last` 后，会删除同一训练目录下更早的检查点。训练运行期间，完整终端输出与 loss CSV 暂存在输出目录旁的 `<输出目录名>_train_logs/`；训练成功后移入 `--output/logs/`。若训练失败，日志留在暂存目录，且日志记录器不会提前创建 LeRobot 的输出目录。CSV 包含 `step`、原始步数标签、窗口平均 `loss`、梯度范数和学习率；每次启动生成新文件，不覆盖已有记录。可用 `--log-freq` 和 `--save-freq` 调整，例如：
+## 夹爪与部署契约
 
-```bash
-python -m scripts.pipeline train --steps 30000 --batch-size 8 --log-freq 10 --save-freq 500 --output outputs/pi05_vial
-```
+左右臂各六维，state/action都是12维，夹爪索引5和11，其余10维是绝对关节位置。录制action是leader触发指令，state是follower实际位置，两者不能互换，也不在训练时重复应用接触控制器。各任务连续动作标签保持原样，按任务训练集MEAN_STD归一化。
 
-`--save-freq 0` 关闭周期保存，训练结束时仍保存最终检查点。检查点可能很大，应按磁盘空间选择保存间隔。
+默认未反转夹爪：指令>=25打开；<25关闭；按位置递进闭合，负载超过位置基线+15连续3次后锁定当前位置，再次打开清除锁定。部署必须用保存的后处理器反归一化，再交给同一自定义SO follower控制器，保留限流/力矩设置。
 
-此数据集没有相机的图像统计项，且 π₀.₅ 的 `VISUAL` 归一化为 `IDENTITY`。脚本因此设置 `--dataset.use_imagenet_stats=false`，避免 LeRobot 对不存在的图像统计项执行写入。已经转换和修复的数据不需要再次处理。
+数据中的左夹爪三任务均未跨25，light右夹爪也未跨25；这属于录制行为，不能由未包含开合变化的数据学到该变化。
 
-建议用 `tmux` 保持 SSH 断线后训练继续：
+## 验证范围与参考
 
-```bash
-tmux new -s pi05
-cd /path/to/TrainPi0.5
-source venv/bin/activate
-python -m scripts.pipeline train --steps 30000 --batch-size 8 --workers 4 --output outputs/pi05_vial
-# Ctrl+B 然后 D 可退出 tmux，之后用 tmux attach -t pi05 返回。
-```
+本分支可在本机执行单元测试、原生处理器保存/加载和命令构造检查；没有连接你的H200服务器，因此不声称已测得H200吞吐量或完成H200 GPU训练。服务器的实际GPU训练、验证、保存、续训和推理由 `smoke_h200.sh` 验证，全部通过后再运行正式队列。
 
-LeRobot 会在指定 `outputs/` 下保存训练配置和检查点。本仓库的 `pipeline train` 负责保存 loss 日志；下面的续训命令不会经过这个日志记录入口，应自行重定向输出或启用 W&B。续训时使用保留最新检查点的入口，指向保存的 `train_config.json`，例如：
-
-```bash
-find outputs/pi05_vial -name train_config.json
-python -m scripts.train_latest --config_path=/实际路径/train_config.json --resume=true --save_freq=2000
-```
-
-训练结果仍需在真实机器人上验证；离线训练 loss 不能单独说明抓取成功率。
-
-## 自定义路径与检查
-
-```bash
-python -m scripts.pipeline --help
-python -m scripts.pipeline train --dataset /data/my_dataset --weights /models/pi05_base --output /runs/exp1 --batch-size 4 --steps 1000 --workers 2 --dry-run
-python -m unittest discover -s tests -v
-git status --short --ignored
-```
-
-脚本针对当前数据结构的 12 维状态/动作编写。若以后换成不同维数或相机布局，需要先调整预检要求、重新确认统计值和机器人动作语义。
+参考：[SmolVLA](https://huggingface.co/docs/lerobot/smolvla)、[LeRobot训练](https://huggingface.co/docs/lerobot/main/il_robots)、[TorchCodec兼容表](https://github.com/meta-pytorch/torchcodec#compatibility-with-torch-versions)。历史PI0.5脚本和文档保留，但本分支的服务器入口使用 `scripts.training`。
