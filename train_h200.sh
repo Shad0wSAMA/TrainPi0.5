@@ -7,8 +7,8 @@ task="${1:-all}"
 if [[ $# -gt 0 ]]; then shift; fi
 case "$policy" in smolvla|act|all) ;; *) echo 'policy must be smolvla, act, or all' >&2; exit 2 ;; esac
 case "$task" in bin|box|light|all) ;; *) echo 'task must be bin, box, light, or all' >&2; exit 2 ;; esac
-python_cmd="$PWD/.venv/bin/python"
-if [[ ! -x "$python_cmd" ]]; then echo 'Run bash setup_h200.sh first.' >&2; exit 1; fi
+source "$PWD/setup_h200.sh"
+python_cmd="$PWD/venv/bin/python"
 export HF_HOME="${HF_HOME:-$PWD/.cache/huggingface}"
 export TORCH_HOME="${TORCH_HOME:-$PWD/.cache/torch}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"

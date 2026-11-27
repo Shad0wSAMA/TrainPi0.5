@@ -8,11 +8,12 @@
 
 ```bash
 git pull --ff-only origin codex/h200-act-smolvla
+source venv/bin/activate
 # 只检查和缓存小型JSON；不会复制视频、Parquet或改写原meta/stats.json
-.venv/bin/python -m scripts.training audit
-.venv/bin/python -m scripts.training prepare
+venv/bin/python -m scripts.training audit
+venv/bin/python -m scripts.training prepare
 # 可选：检查实际读取路径，应该包含 datasets/data_1126/recording_dual_so101_bin
-.venv/bin/python -m scripts.training train --policy act --task bin --dry-run
+venv/bin/python -m scripts.training train --policy act --task bin --dry-run
 # 三个任务分别训练；发现已有检查点会自动续训
 bash train_h200.sh act all --image-width 256 --image-height 256
 # 或者训练三个SmolVLA
@@ -22,12 +23,12 @@ bash train_h200.sh smolvla all --image-width 256 --image-height 256
 原数据放在其他磁盘时：
 
 ```bash
-.venv/bin/python -m scripts.training prepare --source /data/data_1126
+venv/bin/python -m scripts.training prepare --source /data/data_1126
 bash train_h200.sh act all --source /data/data_1126 --image-width 256 --image-height 256
 # 单个旧checkpoint恢复，自动把prepared路径改为上面这个原数据父目录
-.venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --source /data/data_1126 --steps 20000 --save-freq 5000
+venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --source /data/data_1126 --steps 20000 --save-freq 5000
 # 也可明确指定一个原任务目录
-.venv/bin/python -m scripts.training train --policy smolvla --task bin --dataset /data/data_1126/recording_dual_so101_bin
+venv/bin/python -m scripts.training train --policy smolvla --task bin --dataset /data/data_1126/recording_dual_so101_bin
 ```
 
 可用以下命令查看占用（不存在的旧目录可忽略）：
@@ -38,27 +39,41 @@ du -sh datasets/data_1126 datasets/prepared_data1126 .cache/dataset_metadata 2>/
 
 更新后的训练不再依赖旧 `datasets/prepared_data1126`，但不会自动删除它。确认实际训练日志指向原任务目录后，可手动清理这份旧副本。模型、优化器检查点和日志仍正常保存，不属于数据集复制。
 
-## 从克隆到启动
+## 使用现有服务器环境
 
-建议新建服务器目录，避免复用之前PI0.5的虚拟环境和LeRobot checkout。
+服务器已有 `TrainPi0.5/venv`，直接激活即可。在仓库父目录执行：
 
 ```bash
-git clone --branch codex/h200-act-smolvla https://github.com/Shad0wSAMA/TrainPi0.5.git TrainACTSmolH200
-cd TrainACTSmolH200
-# Ubuntu系统如缺少这些组件，先安装；训练脚本不会自动执行sudo：
-sudo apt-get update
-sudo apt-get install -y python3-venv git ffmpeg tmux
-bash setup_h200.sh
+source TrainPi0.5/venv/bin/activate
+cd TrainPi0.5
 ```
 
-安装脚本使用独立 `.venv`，Python3.12、PyTorch2.10.0/CUDA12.8、torchvision0.25.0、CPU TorchCodec0.10.0、PyAV15.1.0，安装当前用户的LeRobot fork：
+在仓库根目录也可以执行以下任一命令：
+
+```bash
+source venv/bin/activate
+# 或者使用项目入口，效果相同
+source setup_h200.sh
+```
+
+`setup_h200.sh` 只激活现有 `venv`，不创建 `.venv` / `.bootstrap`，不安装或升级依赖，不下载Python、LeRobot或模型。环境缺失时直接报错。需要激活当前终端时必须使用 `source`；`bash setup_h200.sh` 只会在子进程中激活。`train_h200.sh` 和 `smoke_h200.sh` 会自动激活同一个 `venv`。
+
+已有LeRobot和模型继续使用；本分支预期LeRobot fork版本为：
 
 ```text
 https://github.com/Shad0wSAMA/lerobot.git
 8d1745b827e17ffd8cdd258b0f7ff62a41ed86f4
 ```
 
-该commit包含自定义SO夹爪触发控制。已有LeRobot目录如果commit不匹配，安装器会停止，不覆盖源码。安装不包含PI0.5依赖，也不需要PaliGemma许可。驱动须能运行CUDA12.8 wheel；`doctor` 会实际执行CUDA运算并检查BF16。服务器实际安装版本写入 `requirements-h200-installed.txt`，模型revision写入 `reports/model_sources.json`。
+该commit包含自定义SO夹爪触发控制。依赖版本参考 `requirements-h200.txt`，激活脚本不会修改它们。可手动检查环境：
+
+```bash
+venv/bin/python -m pip check
+venv/bin/python -m scripts.training doctor
+# 仅在对应模型缓存缺失时执行下载
+venv/bin/python -m scripts.training download
+venv/bin/python -m scripts.training download-act
+```
 
 ## 放置数据与检查
 
@@ -78,9 +93,9 @@ datasets/data_1126/
 | light | 100 | 23,762 |
 
 ```bash
-.venv/bin/python -m scripts.training audit
-.venv/bin/python -m scripts.training prepare
-.venv/bin/python -m unittest discover -s tests -v
+venv/bin/python -m scripts.training audit
+venv/bin/python -m scripts.training prepare
+venv/bin/python -m unittest discover -s tests -v
 bash smoke_h200.sh
 ```
 
@@ -168,8 +183,8 @@ bash train_h200.sh smolvla all --image-width 256 --image-height 256
 旧检查点的权重和优化器可继续恢复；ACT缩放处理器会替换为256×256，SmolVLA会移除之前冗余的外部缩放、将内部编码尺寸覆盖为256×256，并保留填充标记。更新后新保存的检查点才包含新配置；旧模型不会因git pull自动改变。可检查保存结果：
 
 ```bash
-.venv/bin/python -m scripts.check_resolution --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model
-.venv/bin/python -m scripts.check_resolution --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model
+venv/bin/python -m scripts.check_resolution --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model
+venv/bin/python -m scripts.check_resolution --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model
 ```
 
 ## 续训、保存和监控
@@ -178,13 +193,13 @@ bash train_h200.sh smolvla all --image-width 256 --image-height 256
 # 完整队列重新启动：已达到目标步数的任务跳过，有检查点的任务自动恢复
 bash train_h200.sh all all
 # 单个ACT从最新完整检查点恢复；保留总目标20,000步
-.venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --steps 20000 --save-freq 5000
+venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --steps 20000 --save-freq 5000
 # 单个SmolVLA恢复
-.venv/bin/python -m scripts.training train --policy smolvla --resume outputs/smolvla_data1126/bin --steps 20000 --save-freq 5000
+venv/bin/python -m scripts.training train --policy smolvla --resume outputs/smolvla_data1126/bin --steps 20000 --save-freq 5000
 # 恢复时明确更改batch/加载进程；采样器按原checkpoint消耗量恢复位置
-.venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --steps 20000 --batch-size 32 --workers 8
-.venv/bin/python -m scripts.training status --policy act
-.venv/bin/python -m scripts.training status --policy smolvla
+venv/bin/python -m scripts.training train --policy act --resume outputs/act_data1126/bin --steps 20000 --batch-size 32 --workers 8
+venv/bin/python -m scripts.training status --policy act
+venv/bin/python -m scripts.training status --policy smolvla
 watch -n 1 nvidia-smi
 ```
 
@@ -200,13 +215,13 @@ ACT训练loss是L1+10×KL，验证采用推理模式，量级不可与训练总l
 
 ```bash
 # 32/4、64/8、64/16三组batch/workers短测速，不保存模型
-.venv/bin/python -m scripts.training benchmark --policy act --task bin
-.venv/bin/python -m scripts.training benchmark --policy smolvla --task bin
+venv/bin/python -m scripts.training benchmark --policy act --task bin
+venv/bin/python -m scripts.training benchmark --policy smolvla --task bin
 # 物理单位关节MAE、夹爪触发准确率，使用留出episode
-.venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model --samples 64
-.venv/bin/python -m scripts.evaluate --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model --samples 64
+venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/020000/pretrained_model --samples 64
+venv/bin/python -m scripts.evaluate --checkpoint outputs/smolvla_data1126/bin/checkpoints/020000/pretrained_model --samples 64
 # 老检查点评估时也可明确指定原始数据，避免依赖已删除的准备目录
-.venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/005000/pretrained_model --dataset datasets/data_1126/recording_dual_so101_bin --samples 64
+venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkpoints/005000/pretrained_model --dataset datasets/data_1126/recording_dual_so101_bin --samples 64
 ```
 
 测速报告写入 `reports/benchmark_{policy}.json`；JSONL记录数据等待、预处理、GPU更新耗时和峰值显存。先判断瓶颈再增大workers或改视频编码，不以文件大小推断训练速度。
