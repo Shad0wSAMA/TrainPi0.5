@@ -16,7 +16,10 @@ def installed_version(name):
 
 
 def install(arguments):
-    subprocess.run([sys.executable, '-m', 'pip', 'install', *arguments], cwd=ROOT, check=True)
+    subprocess.run([
+        'env', '-u', 'PIP_CONSTRAINT', '-u', 'PIP_BUILD_CONSTRAINT',
+        sys.executable, '-m', 'pip', 'install', *arguments,
+    ], cwd=ROOT, check=True)
 
 
 def setup():

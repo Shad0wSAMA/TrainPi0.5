@@ -64,6 +64,8 @@ source setup_h200.sh --activate-only
 
 需要激活当前终端时使用 `source setup_h200.sh`；`bash setup_h200.sh` 同样能安装依赖，但环境激活只在子进程生效。`train_h200.sh` 和 `smoke_h200.sh` 使用 `--activate-only`，训练启动时不会安装包。补依赖时需要访问对应包索引。
 
+安装LeRobot及其他依赖时，pip命令前使用 `env -u PIP_CONSTRAINT -u PIP_BUILD_CONSTRAINT`，避免继承服务器的全局约束；脚本通过 `--constraint` 显式传入的现有PyTorch版本保护仍然生效。
+
 已有LeRobot和模型继续使用；本分支预期LeRobot fork版本为：
 
 ```text
