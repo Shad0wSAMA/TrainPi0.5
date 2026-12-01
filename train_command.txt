@@ -1,6 +1,34 @@
-# H200 Bash：三个独立ACT模型
-bash train_h200.sh act all
+# H200 Bash：四个 ACT 和四个 SmolVLA 模型
 # 单任务：bash train_h200.sh act bin
 # 环境配置：bash setup_h200.sh
-# 六模型GPU短测：bash smoke_h200.sh
+# 八模型 GPU 短测：bash smoke_h200.sh
 # 详细参数与断点续训见 README.md
+
+# 替换数据后，用新的输出目录启动四任务训练。两种模型依次运行。
+(
+set -e
+for policy in smolvla act; do
+  CUDA_VISIBLE_DEVICES=0 \
+  OMP_NUM_THREADS=4 \
+  bash train_h200.sh "$policy" all \
+    --output "outputs/${policy}_four_tasks" \
+    --source ./datasets/data_1126 \
+    --steps 20000 \
+    --batch-size 64 \
+    --workers 10 \
+    --accumulation 1 \
+    --image-width 256 \
+    --image-height 256 \
+    --save-freq 5000 \
+    --log-freq 20 \
+    --eval-freq 1000 \
+    --eval-split 0.1 \
+    --accelerator.mixed_precision=bf16 \
+    --prefetch_factor=2 \
+    --max_eval_samples=96 \
+    --seed=1126 \
+    --env_eval_freq=0 \
+    --trackio.enable=false \
+    --video-backend torchcodec
+done
+)

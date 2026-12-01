@@ -9,4 +9,4 @@ for policy in smolvla act; do
   venv/bin/python -m scripts.check_resolution --checkpoint "outputs/smoke_${stamp}/$policy/bin/checkpoints/000008/pretrained_model"
   venv/bin/python -m scripts.evaluate --checkpoint "outputs/smoke_${stamp}/$policy/bin/checkpoints/000008/pretrained_model" --samples 4
 done
-echo "Six-model GPU train/eval/save smoke and two resume/inference checks passed: outputs/smoke_$stamp"
+echo "Eight-model GPU train/eval/save smoke and two resume/inference checks passed: outputs/smoke_$stamp"

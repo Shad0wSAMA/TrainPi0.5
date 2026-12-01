@@ -1,4 +1,4 @@
-"""Single-H200 local-data SmolVLA / ACT training for three independent tasks."""
+"""Single-H200 local-data SmolVLA / ACT training for four independent tasks."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "datasets/data_1126"
 STATS_CACHE = ROOT / ".cache/dataset_metadata"
 WEIGHTS = ROOT / "models/smolvla_base"
-TASKS = ("bin", "box", "light")
+TASKS = ("table", "box", "bin", "light")
 CAMERAS = {"observation.images.head": "observation.images.camera1",
            "observation.images.left_wrist": "observation.images.camera2",
            "observation.images.right_wrist": "observation.images.camera3"}
@@ -411,7 +411,7 @@ def main():
             result = prepare_one(args.dataset or task_dataset(args.task, args.source), args.eval_split)
         else:
             if args.dataset:
-                parser.error("prepare --dataset requires --task; prepare without --dataset reads all three source tasks")
+                parser.error("prepare --dataset requires --task; prepare without --dataset reads all source tasks")
             result = prepare(args.source, args.eval_split)
         print(json.dumps(result, indent=2))
     elif args.action == "download":
@@ -460,7 +460,7 @@ def main():
                     print(task, lines[-1])
     elif args.action == "train-all":
         if args.task or args.dataset or args.resume:
-            parser.error("train-all reads three source datasets; use --source for a custom parent or train for a single dataset")
+            parser.error("train-all reads all source datasets; use --source for a custom parent or train for a single dataset")
         output = args.output or ROOT / f"outputs/{args.policy}_data1126"
         queue = {"state": "running", "policy": args.policy, "pid": os.getpid(),
                  "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "target_steps": args.steps, "tasks": {}}
@@ -488,7 +488,7 @@ def main():
         write_json(ROOT / f"reports/train_queue_{args.policy}.json", queue)
     else:
         if not args.task and not args.resume:
-            parser.error("train requires --task bin|box|light")
+            parser.error(f"train requires --task {'|'.join(TASKS)} or --resume")
         args.dataset = args.dataset or task_dataset(args.task or "bin", args.source)
         args.output = args.output or ROOT / f"outputs/{args.policy}_data1126" / (args.task or "resume")
         run_training(args, extra)

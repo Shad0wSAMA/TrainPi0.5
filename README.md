@@ -1,6 +1,6 @@
-# H200：ACT / SmolVLA 三任务独立训练
+# H200：ACT / SmolVLA 四任务独立训练
 
-本分支 `codex/h200-act-smolvla` 面向单卡 NVIDIA H200 的 Linux 服务器。使用 `datasets/data_1126` 中的 bin、box、light，分别训练三个ACT和三个SmolVLA；任务之间、模型系列之间均不共享训练状态。Windows版本保留在另一个分支和工作目录。
+本分支 `codex/h200-act-smolvla` 面向单卡 NVIDIA H200 的 Linux 服务器。使用 `datasets/data_1126` 中的 table、box、bin、light，分别训练四个 ACT 和四个 SmolVLA；任务之间、模型系列之间均不共享训练状态。Windows版本保留在另一个分支和工作目录。
 
 ## 已安装环境：更新并直接读取原数据
 
@@ -16,9 +16,9 @@ venv/bin/python -m scripts.training audit
 venv/bin/python -m scripts.training prepare
 # 可选：检查实际读取路径，应该包含 datasets/data_1126/recording_dual_so101_bin
 venv/bin/python -m scripts.training train --policy act --task bin --dry-run
-# 三个任务分别训练；发现已有检查点会自动续训
+# 四个任务分别训练；发现已有检查点会自动续训
 bash train_h200.sh act all --image-width 256 --image-height 256
-# 或者训练三个SmolVLA
+# 或者训练四个 SmolVLA
 bash train_h200.sh smolvla all --image-width 256 --image-height 256
 ```
 
@@ -97,10 +97,13 @@ HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 venv/bin/python -m scripts.training down
 
 ```text
 datasets/data_1126/
+  recording_dual_so101_table/{meta,data,videos}
   recording_dual_so101_bin/{meta,data,videos}
   recording_dual_so101_box/{meta,data,videos}
   recording_dual_so101_light/{meta,data,videos}
 ```
+
+以下为旧批次的录制统计。新数据集的统计以 `audit` 输出为准。
 
 | 任务 | episodes | 帧数 |
 | --- | ---: | ---: |
@@ -115,22 +118,24 @@ venv/bin/python -m unittest discover -s tests -v
 bash smoke_h200.sh
 ```
 
-训练直接读取 `datasets/data_1126/recording_dual_so101_{bin,box,light}`，不再创建 `prepared_data1126`，不复制或重新编码视频，也不复制Parquet。`prepare` 现在只检查原数据，并在 `.cache/dataset_metadata/` 保存小型JSON（数据指纹、训练episode清单、状态/动作统计）；训练入口会自动完成这一步，所以也可以直接启动训练。源目录的文件、`meta/stats.json`、动作和夹爪标签均不修改。
+替换数据后，可从项目根目录运行 `bash train_command.txt`。该命令使用 `outputs/{act,smolvla}_four_tasks`，与旧批次检查点分开。
+
+训练直接读取 `datasets/data_1126/recording_dual_so101_{table,box,bin,light}`，不再创建 `prepared_data1126`，不复制或重新编码视频，也不复制Parquet。`prepare` 现在只检查原数据，并在 `.cache/dataset_metadata/` 保存小型JSON（数据指纹、训练episode清单、状态/动作统计）；训练入口会自动完成这一步，所以也可以直接启动训练。源目录的文件、`meta/stats.json`、动作和夹爪标签均不修改。
 
 检查包括全局连续index、episode范围、缺失文件、NaN/Inf、12维关节顺序、三路480×640视频及夹爪范围。每任务最后10个完整episode留作验证，前90个用于训练；统计只用训练集，并在LeRobot创建数据集后注入内存，随检查点处理器保存。源数据或验证划分变化时自动重算小型缓存。视频仍在加载时解码，256×256缩放仍由模型处理器完成。
 
 自定义原数据父目录可用 `--source /data/data_1126`；单独指定某个任务原目录可用 `train --task bin --dataset /data/data_1126/recording_dual_so101_bin`。`--dataset` 始终是读取路径，不再是准备副本的输出路径。已有旧checkpoint若记录了 `prepared_data1126/bin`、`box` 或 `light`，续训会自动映射回对应的原任务目录，同时沿用checkpoint保存的归一化状态。确认更新后的启动命令指向原数据之后，可自行清理不再使用的旧副本；脚本不会自动删除数据目录。
 
-`smoke_h200.sh` 对六个模型各跑4步GPU训练、验证和完整保存，再分别对两种模型验证4→8步续训和4样本离线推理。短测输出独立于正式训练，正式训练从各自初始模型开始。脚本失败即停止，不继续长跑。
+`smoke_h200.sh` 对八个模型各跑4步GPU训练、验证和完整保存，再分别对两种模型验证4→8步续训和4样本离线推理。短测输出独立于正式训练，正式训练从各自初始模型开始。脚本失败即停止，不继续长跑。
 
 ## 正式训练
 
 ```bash
-# 三个SmolVLA，依次训练
+# 四个 SmolVLA，依次训练
 bash train_h200.sh smolvla all
-# 三个ACT，依次训练
+# 四个 ACT，依次训练
 bash train_h200.sh act all
-# 六模型完整队列：先SmolVLA，再ACT
+# 八模型完整队列：先SmolVLA，再ACT
 bash train_h200.sh all all
 # 只训练ACT bin
 bash train_h200.sh act bin
@@ -221,7 +226,7 @@ watch -n 1 nvidia-smi
 
 `steps` 是结束时总micro-step，不是额外训练步数；从1,000恢复到20,000还有19,000步。accumulation=1时每步更新一次，设为4后每4个micro-step才更新一次。切换batch/累积会改变训练方案与精确重现性。显式指定的模型类型与checkpoint不一致时拒绝恢复，防止把SmolVLA误当ACT。
 
-输出为 `outputs/{act,smolvla}_data1126/{bin,box,light}`。每次保存包含模型、原生预处理/反归一化、优化器、scheduler和RNG。`checkpoints/latest.json` 原子指向最新完整结果；新检查点完整保存后删除更旧结果，因此保存时会短暂占两份空间。save-freq数值越大，保存越少；最终步仍保存。
+输出为 `outputs/{act,smolvla}_data1126/{table,box,bin,light}`。每次保存包含模型、原生预处理/反归一化、优化器、scheduler和RNG。`checkpoints/latest.json` 原子指向最新完整结果；新检查点完整保存后删除更旧结果，因此保存时会短暂占两份空间。save-freq数值越大，保存越少；最终步仍保存。
 
 原始命令和逐步JSONL指标、完整终端日志保存在 `logs/{policy}/{task}`，不提前创建LeRobot输出目录。失败日志保留。中断恢复只能回到最后完整检查点；尚无检查点的失败输出目录请保留并改用新的 `--output`。离线训练不上传数据或模型，Trackio关闭，下载完成后设置HF离线模式运行。
 
@@ -248,7 +253,7 @@ venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkp
 
 默认未反转夹爪：指令>=25打开；<25关闭；按位置递进闭合，负载超过位置基线+15连续3次后锁定当前位置，再次打开清除锁定。部署必须用保存的后处理器反归一化，再交给同一自定义SO follower控制器，保留限流/力矩设置。
 
-数据中的左夹爪三任务均未跨25，light右夹爪也未跨25；这属于录制行为，不能由未包含开合变化的数据学到该变化。
+旧批次的 bin、box、light 左夹爪均未跨25，light右夹爪也未跨25；这属于录制行为，不能由未包含开合变化的数据学到该变化。
 
 ## 验证范围与参考
 

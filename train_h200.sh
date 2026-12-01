@@ -6,7 +6,7 @@ if [[ $# -gt 0 ]]; then shift; fi
 task="${1:-all}"
 if [[ $# -gt 0 ]]; then shift; fi
 case "$policy" in smolvla|act|all) ;; *) echo 'policy must be smolvla, act, or all' >&2; exit 2 ;; esac
-case "$task" in bin|box|light|all) ;; *) echo 'task must be bin, box, light, or all' >&2; exit 2 ;; esac
+case "$task" in table|box|bin|light|all) ;; *) echo 'task must be table, box, bin, light, or all' >&2; exit 2 ;; esac
 source "$PWD/setup_h200.sh" --activate-only
 python_cmd="$PWD/venv/bin/python"
 export HF_HOME="${HF_HOME:-$PWD/.cache/huggingface}"
