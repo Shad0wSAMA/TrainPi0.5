@@ -4,17 +4,18 @@
 # 八模型 GPU 短测：bash smoke_h200.sh
 # 详细参数与断点续训见 README.md
 
-# 替换数据后，用新的输出目录启动四任务训练。两种模型依次运行。
+# 放入四任务数据后执行 bash train_command.txt。每次创建新的八模型输出目录。
 (
 set -e
+run_tag="$(date -u +%Y%m%d_%H%M%S)"
 for policy in smolvla act; do
   CUDA_VISIBLE_DEVICES=0 \
   OMP_NUM_THREADS=4 \
   bash train_h200.sh "$policy" all \
-    --output "outputs/${policy}_four_tasks" \
-    --source ./datasets/data_1126 \
+    --output "outputs/${policy}_state_aug_${run_tag}" \
+    --source ./datasets/data_1202 \
     --steps 20000 \
-    --batch-size 64 \
+    --batch-size 16 \
     --workers 10 \
     --accumulation 1 \
     --image-width 256 \
@@ -29,6 +30,6 @@ for policy in smolvla act; do
     --seed=1126 \
     --env_eval_freq=0 \
     --trackio.enable=false \
-    --video-backend torchcodec
+    --video-backend pyav
 done
 )

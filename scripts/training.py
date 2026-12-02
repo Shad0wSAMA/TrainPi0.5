@@ -12,7 +12,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "datasets/data_1126"
+SOURCE = ROOT / "datasets/data_1202"
 STATS_CACHE = ROOT / ".cache/dataset_metadata"
 WEIGHTS = ROOT / "models/smolvla_base"
 TASKS = ("table", "box", "bin", "light")
@@ -339,10 +339,13 @@ def run_training(args, extra):
     os.environ["POLICY_IMAGE_SIZE"] = f"{args.image_height},{args.image_width}"
     os.environ["TRAIN_DATA_STATS_PATH"] = str(stats_cache_path(args.dataset, args.eval_split).resolve())
     os.environ["HF_HUB_OFFLINE"] = "1"
+    from dataclasses import asdict
+    from scripts.state_augmentation import StateAugmentation
     write_json(log_dir / f"command_{stamp}.json", {"command": command,
         "target_image_size": [args.image_height, args.image_width],
         "dataset_root": str(args.dataset.resolve()),
         "training_statistics": os.environ["TRAIN_DATA_STATS_PATH"],
+        "state_augmentation": asdict(StateAugmentation.from_environment()),
         "smolvla_encoder_size": smolvla_encoder_size(args) if args.policy == "smolvla" else None})
     with (log_dir / f"train_{stamp}.log").open("w", encoding="utf-8") as log:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

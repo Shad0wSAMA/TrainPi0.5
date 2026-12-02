@@ -58,7 +58,7 @@ class H200Test(unittest.TestCase):
             args=run.call_args.args[0]
             self.assertEqual((args.image_width,args.image_height),(256,256))
             self.assertEqual(args.dataset.name,'recording_dual_so101_bin')
-            self.assertEqual(args.dataset.parent.name,'data_1126')
+            self.assertEqual(args.dataset.parent.name,'data_1202')
 
     def test_smolvla_square_encoder_override_includes_resume(self):
         args=SimpleNamespace(resume=Path('train_config.json'),policy='smolvla',steps=20000,save_freq=5000,

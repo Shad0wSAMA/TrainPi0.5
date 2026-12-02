@@ -42,6 +42,9 @@ def main():
     original_processors = lerobot_train.make_pre_post_processors
     original_datasets = lerobot_train.make_train_eval_datasets
     metrics_path = os.environ.get("SMOLVLA_METRICS_PATH")
+    from scripts.state_augmentation import StateAugmentation
+    augmentation = StateAugmentation.from_environment()
+    print(f"Normalized-state training augmentation: {augmentation}", flush=True)
     def datasets_with_training_stats(config):
         train_dataset, eval_dataset = original_datasets(config)
         cache = os.environ.get("TRAIN_DATA_STATS_PATH")
@@ -67,7 +70,15 @@ def main():
         return preprocessor, postprocessor
     def update_with_metrics(*args, **kwargs):
         started = time.perf_counter()
-        result = original_update(*args, **kwargs)
+        policy = kwargs.get("policy") if "policy" in kwargs else args[1]
+        hook = None
+        if policy.config.type in ("smolvla", "act"):
+            hook = policy.register_forward_pre_hook(augmentation.forward_hook, with_kwargs=True)
+        try:
+            result = original_update(*args, **kwargs)
+        finally:
+            if hook is not None:
+                hook.remove()
         metrics = result[0]
         row = {"micro_step": metrics.steps + 1, "wall_time": time.time(),
                **{k: v.val for k, v in metrics.metrics.items()},

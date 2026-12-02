@@ -260,3 +260,43 @@ venv/bin/python -m scripts.evaluate --checkpoint outputs/act_data1126/bin/checkp
 本分支可在本机执行单元测试、原生处理器保存/加载和命令构造检查；没有连接你的H200服务器，因此不声称已测得H200吞吐量或完成H200 GPU训练。服务器的实际GPU训练、验证、保存、续训和推理由 `smoke_h200.sh` 验证，全部通过后再运行正式队列。
 
 参考：[SmolVLA](https://huggingface.co/docs/lerobot/smolvla)、[LeRobot训练](https://huggingface.co/docs/lerobot/main/il_robots)、[TorchCodec兼容表](https://github.com/meta-pytorch/torchcodec#compatibility-with-torch-versions)。历史PI0.5脚本和文档保留，但本分支的服务器入口使用 `scripts.training`。
+
+### ACT / SmolVLA 状态增强与视觉纠偏实验
+
+ACT 与 SmolVLA 共用训练入口，默认在模型接收到的归一化 12 维 state 上做训练增强。50% 样本保持干净，其余样本加入标准差 0.1 的高斯噪声，其中 15% 将整条 state 置零。零代表归一化均值。动作标签保持原始监督值。增强仅覆盖训练 update 的模型 forward，验证和部署使用正常输入。H200 入口的 command JSON 会记录增强参数，训练日志也会输出参数。
+
+环境变量可覆盖参数，概率均为 0 到 1。
+
+- `SMOLVLA_STATE_NOISE_STD`，默认 `0.1`，单位为归一化标准差。
+- `SMOLVLA_STATE_CLEAN_PROB`，默认 `0.5`。
+- `SMOLVLA_STATE_DROPOUT_PROB`，默认 `0.15`，在待增强样本中抽取。
+- `SMOLVLA_STATE_LEFT_DROPOUT_PROB`，默认 `0`，在待增强样本中将左臂前六维置零。
+
+单臂任务可以先试 `SMOLVLA_STATE_LEFT_DROPOUT_PROB=0.5 bash train_h200.sh smolvla table`，light 同理。box 建议先使用默认值。左臂增强采用屏蔽，避免静止关节归一化后被大幅随机化。消融基线可设置 `SMOLVLA_STATE_CLEAN_PROB=1`。续训时需再次提供相同环境变量。
+
+当前命令默认 `n_action_steps=10`。30 FPS 下连续执行十步约为 0.33 秒。可通过训练入口追加 `--policy.n_action_steps=3`，并在实际机器人推理配置中核对该值及队列长度。部署端的动作队列和相机时间戳需要同步检查。对固定 state、更换目标位置的图像比较预测动作，以及对固定图像、更换 state 比较动作，可帮助检验模型对两类输入的敏感程度。状态增强效果需通过真实机器人闭环测试确认。
+
+### 本机已配置的八模型训练环境
+
+本机使用项目 `venv`，Python 3.12、NVIDIA Torch 2.8.0a0 / CUDA 12.9 和 H200。虚拟环境隔离安装训练依赖，通过符号链接复用系统 Torch、torchvision 及 torchgen、functorch。NumPy 固定 1.26.4，PyArrow 固定 21.0.0，以适配该 Torch 的 NumPy ABI。当前依赖以 `requirements-h200.txt` 为准。
+
+LeRobot 使用上述固定 commit，并应用了 `docs/h200-torch28-compat.patch`。补丁调整 NVIDIA torchvision、NumPy、OpenCV 和 TorchCodec 的依赖约束，并让 Praxis 模型按需导入，以支持本机 Torch。重建此环境时，在安装本地 LeRobot 前运行 `git -C lerobot apply ../docs/h200-torch28-compat.patch`。本机已应用。
+
+SmolVLA 基座和 SmolVLM 配置、分词器已缓存到 `models/smolvla_base` 与 `.cache/huggingface`，ACT ResNet18 权重已缓存到 `.cache/torch`。
+
+将四个 LeRobot v3 数据集放在以下目录，保留各自的 `meta/`、`data/` 和 `videos/`。
+
+```text
+datasets/data_1202/recording_dual_so101_table/
+datasets/data_1202/recording_dual_so101_box/
+datasets/data_1202/recording_dual_so101_bin/
+datasets/data_1202/recording_dual_so101_light/
+```
+
+在项目根目录执行 `bash train_command.txt`，依次训练四个 SmolVLA 和四个 ACT。入口自动检查数据并计算训练集统计。启动配置使用状态增强、每模型 20000 步、batch size 16、PyAV，ACT 输入缩放为 256×256，SmolVLA 输入等比缩放并补边为 256×256。每次运行创建带时间戳的输出目录。batch size 16 的实际显存占用需要随真实数据训练确认。左臂额外屏蔽默认关闭。
+
+### 独立训练脚本
+
+`bash train_smolvla.sh` 依次训练四个 SmolVLA，`bash train_act.sh` 依次训练四个 ACT。`bash train_all.sh` 依次执行这两个脚本，共八个模型。各脚本显式列出训练参数和状态增强参数，读取 `datasets/data_1202`，实际计算输入为 256×256。总入口在 SmolVLA 队列成功结束后启动 ACT 队列。
+
+三个脚本均支持追加 `--dry-run` 检查命令。默认输出目录含启动时间戳。续训时设置 `TRAIN_RUN_TAG=原时间戳`，入口会查找各任务的完整检查点恢复。需要修改训练参数时，可编辑对应模型的脚本。

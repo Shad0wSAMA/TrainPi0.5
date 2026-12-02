@@ -1,0 +1,48 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 44707003..cde68d30 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -60,9 +60,9 @@ keywords = ["lerobot", "huggingface", "robotics",  "machine learning", "artifici
+ dependencies = [
+     # Core ML
+     "torch>=2.7,<2.16.0",
+-    "torchvision>=0.22.0,<0.30.0",
+-    "numpy>=2.0.0,<2.3.0", # NOTE: Explicitly listing numpy helps the resolver converge faster. Upper bound imposed by opencv-python-headless.
+-    "opencv-python-headless>=4.9.0,<4.14.0",
++    "torchvision>=0.22.0a0,<0.30.0",
++    "numpy>=1.26.4,<2.0.0", # NOTE: Explicitly listing numpy helps the resolver converge faster. Upper bound imposed by opencv-python-headless.
++    "opencv-python-headless>=4.9.0,<4.12.0",
+     "Pillow>=10.0.0,<14.0.0",
+     "einops>=0.8.0,<0.9.0",
+ 
+@@ -120,7 +120,7 @@ dataset = [
+ 
+     # Other torch/torchcodec pairings (informational): 0.8.1 = ffmpeg>=8 support, 0.10 = system-wide ffmpeg support, 0.12+ supports any torch>=2.11.
+     # TorchCodec doesn't declare its torch dependency: an older torch needs its matching TorchCodec release.
+-    "torchcodec>=0.3.0,<0.18.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'AMD64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",
++    "torchcodec==0.5.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'AMD64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+     "torchcodec>=0.7.0,<0.18.0; sys_platform == 'win32'",
+     "torchcodec>=0.11.0,<0.18.0; sys_platform == 'linux' and (platform_machine == 'aarch64' or platform_machine == 'arm64')",
+     "jsonlines>=4.0.0,<5.0.0",
+diff --git a/src/lerobot/policies/praxis/__init__.py b/src/lerobot/policies/praxis/__init__.py
+index 59e3ecdf..98448ca1 100644
+--- a/src/lerobot/policies/praxis/__init__.py
++++ b/src/lerobot/policies/praxis/__init__.py
+@@ -13,7 +13,15 @@
+ # limitations under the License.
+ 
+ from .configuration_praxis import PraxisConfig
+-from .modeling_praxis import PraxisPolicy
+-from .processor_praxis import make_praxis_pre_post_processors
+ 
+ __all__ = ["PraxisConfig", "PraxisPolicy", "make_praxis_pre_post_processors"]
++
++
++def __getattr__(name):
++    if name == "PraxisPolicy":
++        from .modeling_praxis import PraxisPolicy
++        return PraxisPolicy
++    if name == "make_praxis_pre_post_processors":
++        from .processor_praxis import make_praxis_pre_post_processors
++        return make_praxis_pre_post_processors
++    raise AttributeError(name)
