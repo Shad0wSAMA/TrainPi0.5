@@ -16,7 +16,7 @@ bash train_h200.sh act all \
   --source ./datasets/data_1202 \
   --output "outputs/act_state_aug_${run_tag}" \
   --steps 20000 \
-  --batch-size 16 \
+  --batch-size 32 \
   --workers 10 \
   --accumulation 1 \
   --chunk-size 100 \
